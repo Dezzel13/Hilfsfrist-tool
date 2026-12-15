@@ -61,6 +61,11 @@
   .legend i { display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:6px; vertical-align:-1px; }
   .fw-icon { background:var(--rot); color:#fff; border:2px solid #fff; border-radius:4px; font-weight:700; font-size:11px; text-align:center; line-height:20px; box-shadow:0 1px 4px rgba(0,0,0,.5); white-space:nowrap; }
   .fw-icon.inaktiv { background:#888; }
+  .fw-pin { position:relative; width:0; height:0; }
+  .fw-pin .fw-icon { position:absolute; bottom:30px; left:0; transform:translateX(-50%); padding:0 5px; }
+  .fw-pin .stiel { position:absolute; left:-1.5px; top:-32px; width:3px; height:30px; background:#1d1f23; box-shadow:0 0 0 1px #fff; }
+  .fw-pin .punkt { position:absolute; left:-6px; top:-6px; width:12px; height:12px; border-radius:50%; border:2px solid #fff; box-shadow:0 0 0 1.5px #1d1f23, 0 1px 3px rgba(0,0,0,.5); }
+  .fw-pin .punkt::after { content:""; position:absolute; left:2px; top:2px; width:4px; height:4px; border-radius:50%; background:#fff; }
   .searchres { max-height:180px; overflow-y:auto; border:1px solid var(--rand); border-radius:4px; margin-top:4px; background:#fff; }
   .searchres div { padding:5px 7px; cursor:pointer; border-bottom:1px solid #eee; font-size:12px; }
   .searchres div:hover { background:#f3f4f6; }
@@ -541,7 +546,11 @@ function addStation(lat, lng, name) {
 
 function stationIcon(s) {
   const kurz = s.name.length > 18 ? s.name.slice(0, 17) + "…" : s.name;
-  return L.divIcon({ className: "", html: `<div class="fw-icon ${s.aktiv ? "" : "inaktiv"}" style="padding:0 5px;border-left:6px solid ${s.farbe}">🚒 ${esc(kurz)}</div>`, iconSize: null, iconAnchor: [12, 12] });
+  return pinIcon(s.farbe, esc(kurz), s.aktiv);
+}
+function pinIcon(farbe, label, aktiv = true) {
+  return L.divIcon({ className: "", iconSize: [0, 0], iconAnchor: [0, 0],
+    html: `<div class="fw-pin"><div class="fw-icon ${aktiv ? "" : "inaktiv"}" style="border-left:6px solid ${farbe}">🚒 ${label}</div><div class="stiel"></div><div class="punkt" style="background:${aktiv ? "var(--rot)" : "#888"}"></div></div>` });
 }
 
 function renderStations() {
@@ -1142,7 +1151,7 @@ function karte(sz) {
   });
   const r = L.canvas();
   D.punkte.forEach((p, i) => L.circleMarker([p[1], p[0]], { renderer: r, radius: 2, stroke: false, fillColor: farbe(D.codes[sz][i]), fillOpacity: 0.9 }).addTo(m));
-  D.stationen.forEach((s) => L.marker([s.lat, s.lng], { icon: L.divIcon({ className: "", html: '<div class="fw-icon" style="padding:0 5px;border-left:6px solid ' + s.farbe + '">🚒 ' + s.name.replace(/[<>&]/g, "") + '</div>', iconSize: null, iconAnchor: [12, 12] }) }).addTo(m));
+  D.stationen.forEach((s) => L.marker([s.lat, s.lng], { icon: L.divIcon({ className: "", iconSize: [0, 0], iconAnchor: [0, 0], html: '<div class="fw-pin"><div class="fw-icon" style="border-left:6px solid ' + s.farbe + '">🚒 ' + s.name.replace(/[<>&"']/g, "") + '</div><div class="stiel"></div><div class="punkt" style="background:#c62828"></div></div>' }) }).addTo(m));
   m.fitBounds(gb.getBounds(), { padding: [10, 10] });
 }
 let gedruckt = false;
