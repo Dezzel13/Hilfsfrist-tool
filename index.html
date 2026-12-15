@@ -214,7 +214,8 @@
       <div class="row" style="margin-top:8px">
         <div><label for="darstellung">Darstellung auf der Karte</label>
           <select id="darstellung">
-            <option value="ampel" selected>Ampel: Stufe 1 / Stufe 2 / nicht erreicht</option>
+            <option value="ampel" selected>Ampel Zeit: Stufe 1 / Stufe 2 / nicht erreicht</option>
+            <option value="ampelStaerke">Ampel Funktionsstärke: Zeit und Stärke erfüllt</option>
             <option value="baender">Isochronen als feine Zeitstufen</option>
             <option value="stufen">Stufe 1 / 2 je Standort</option>
           </select></div>
@@ -993,17 +994,78 @@ function clipGebiet(g) {
   } catch (e) { return g; }
 }
 const AMPEL = { gruen: "#1a9850", gelb: "#fdae61", rot: "#d73027" };
-function ampelDaten(r, sz) {
-  const p = r.params;
+const geoFeat = (g) => ({ type: "Feature", properties: {}, geometry: g });
+function bboxUeberlapp(a, b) {
+  const A = turf.bbox(a), B = turf.bbox(b);
+  return A[0] <= B[2] && B[0] <= A[2] && A[1] <= B[3] && B[1] <= A[3];
+}
+function schnitt(a, b) {
+  if (!a || !b || !bboxUeberlapp(a, b)) return null;
+  try { const f = turf.intersect(turf.featureCollection([geoFeat(a), geoFeat(b)])); return f ? f.geometry : null; } catch (e) { return null; }
+}
+function vereinige(geoms) {
+  const g = geoms.filter(Boolean);
+  if (!g.length) return null;
+  if (g.length === 1) return g[0];
+  try { const f = turf.union(turf.featureCollection(g.map(geoFeat))); return f ? f.geometry : null; } catch (e) { return null; }
+}
+// Fläche, in der die Summe der Funktionen aller Standorte, deren Isochrone den Ort enthält, mindestens F beträgt
+function staerkeFlaeche(geoms, fkts, F) {
+  const teile = [];
+  let ops = 0;
+  const dfs = (start, geom, summe) => {
+    for (let i = start; i < geoms.length; i++) {
+      if (!geoms[i] || !(fkts[i] > 0)) continue;
+      if (++ops > 4000) throw new Error("Zu viele Überlagerungen für die Stärke-Ampel.");
+      const g = geom ? schnitt(geom, geoms[i]) : geoms[i];
+      if (!g) continue;
+      const s = summe + fkts[i];
+      if (s >= F) teile.push(g); else dfs(i + 1, g, s);
+    }
+  };
+  dfs(0, null, 0);
+  return vereinige(teile);
+}
+
+function ampelDaten(r, sz, modus = "ampel") {
+  const p = r.params, e = r[sz];
+  if (!e.ampelGeo) e.ampelGeo = e.stationen.map((t) => ({ g1: clipGebiet(t.g1), g2: clipGebiet(t.g2) }));
+  const g1s = e.ampelGeo.map((t) => t.g1), g2s = e.ampelGeo.map((t) => t.g2);
+  if (modus === "ampelStaerke") {
+    if (e.staerkeGeo === undefined) {
+      try {
+        const fk = e.stationen.map((t) => t.fkt);
+        const a1 = staerkeFlaeche(g1s, fk, p.f1), a2 = staerkeFlaeche(g2s, fk, p.f2);
+        e.staerkeGeo = schnitt(a1, a2);
+        e.staerkeFehler = null;
+      } catch (err) { e.staerkeGeo = null; e.staerkeFehler = err.message; }
+    }
+    return {
+      ebenen: [{ farbe: AMPEL.gelb, geoms: g2s }, { farbe: AMPEL.gruen, geoms: [e.staerkeGeo] }],
+      legende: [
+        [AMPEL.gruen, `${p.f1} Fkt. in ${fmt(p.e1)} min und ${p.f2} Fkt. in ${fmt(p.e2)} min`],
+        [AMPEL.gelb, `Kräfte rechtzeitig, aber Funktionsstärke nicht erreicht`],
+        [AMPEL.rot, `über ${fmt(p.e2)} min keine Kräfte vor Ort`],
+      ],
+      titel: "Zeit und Funktionsstärke",
+      fehler: e.staerkeFehler,
+    };
+  }
   return {
-    baender: [{ T: p.e1, farbe: AMPEL.gruen }, { T: p.e2, farbe: AMPEL.gelb }],
-    stationen: r[sz].ampelGeo || (r[sz].ampelGeo = r[sz].stationen.map((t) => ({ gb: [clipGebiet(t.g1), clipGebiet(t.g2)] }))),
+    ebenen: [{ farbe: AMPEL.gelb, geoms: g2s }, { farbe: AMPEL.gruen, geoms: g1s }],
     legende: [
       [AMPEL.gruen, `bis ${fmt(p.e1)} min: Stufe 1 rechtzeitig`],
       [AMPEL.gelb, `${fmt(p.e1)}–${fmt(p.e2)} min: nur Stufe 2 rechtzeitig`],
       [AMPEL.rot, `über ${fmt(p.e2)} min: nicht rechtzeitig`],
     ],
+    titel: "Eintreffzeit nach Alarmierung",
   };
+}
+function zeichneEbenen(ziel, a, renderer) {
+  L.geoJSON(state.area.feature, { renderer, interactive: false, style: { stroke: false, fillColor: AMPEL.rot, fillOpacity: 1 } }).addTo(ziel);
+  for (const eb of a.ebenen) for (const g of eb.geoms) {
+    if (g) L.geoJSON(g, { renderer, interactive: false, style: { stroke: true, color: eb.farbe, weight: 1, opacity: 1, fillColor: eb.farbe, fillOpacity: 1 } }).addTo(ziel);
+  }
 }
 
 function zeichneBaender(ziel, stationen, baender, renderer) {
@@ -1020,8 +1082,9 @@ function renderLegende() {
   const r = state.results;
   const modus = $("darstellung").value;
   let h = "";
-  if (r && modus === "ampel") {
-    h += `<b>Eintreffzeit nach Alarmierung</b><br>` + ampelDaten(r, state.szenario).legende.map(([f, t]) => `<i style="background:${f};border-radius:2px"></i>${t}<br>`).join("");
+  if (r && modus.startsWith("ampel")) {
+    const a = ampelDaten(r, state.szenario, modus);
+    h += `<b>${a.titel}</b><br>` + a.legende.map(([f, t]) => `<i style="background:${f};border-radius:2px"></i>${t}<br>`).join("");
   } else if (r && modus === "baender") {
     const titel = r.basis === "eintreff" ? "Eintreffzeit nach Alarmierung" : "Reine Fahrzeit";
     h += `<b>${titel}</b><br>` + r.baender.map((b, k) => `<i style="background:${b.farbe};border-radius:2px"></i>${bandLabel(r.baender, k)}<br>`).join("");
@@ -1046,10 +1109,10 @@ function renderKarte() {
   if (!r) return;
   const e = r[state.szenario];
   const modus = $("darstellung").value;
-  if (modus === "ampel") {
-    const a = ampelDaten(r, state.szenario);
-    L.geoJSON(state.area.feature, { renderer: bandRenderer, interactive: false, style: { stroke: false, fillColor: AMPEL.rot, fillOpacity: 1 } }).addTo(lyrBaender);
-    zeichneBaender(lyrBaender, a.stationen, a.baender, bandRenderer);
+  if (modus.startsWith("ampel")) {
+    const a = ampelDaten(r, state.szenario, modus);
+    zeichneEbenen(lyrBaender, a, bandRenderer);
+    if (a.fehler) setStatus("Stärke-Ampel: " + a.fehler);
   } else if (modus === "baender") {
     zeichneBaender(lyrBaender, e.stationen, r.baender, bandRenderer);
     e.stationen.forEach((t) => {
@@ -1082,7 +1145,7 @@ function infoAnPunkt(latlng) {
   }).sort((a, b) => (a.j < 0 ? 99 : a.j) - (b.j < 0 ? 99 : b.j));
   const { c, f1, f2 } = codeAt(x, y, e.prep, r.params);
   const basisTxt = r.basis === "eintreff" ? "Eintreffzeit" : "Fahrzeit";
-  if ($("darstellung").value === "ampel") {
+  if ($("darstellung").value.startsWith("ampel")) {
     const p = r.params;
     const rang = (z) => z.s1 ? 0 : z.s2 ? 1 : 2;
     zeilen.sort((a, b) => rang(a) - rang(b));
@@ -1190,7 +1253,8 @@ function berichtHtml(autoDruck) {
   const p = r.params;
   const verfahren = { ors: `OpenRouteService, Profil ${p.orsProfil}`, valhalla: `Valhalla (FOSSGIS), Höchstgeschwindigkeit ${p.vhTopSpeed} km/h`, kreis: `Kreismethode, ${p.kreisV} km/h, Umwegfaktor ${p.kreisUmweg}` }[p.provider];
   const mitPunkte = r.mitGeb && $("gebaeudeAnzeigen").checked;
-  const ampel = $("darstellung").value !== "baender";
+  const modus = $("darstellung").value;
+  const ampel = modus.startsWith("ampel");
   const runde = (g) => g ? JSON.parse(JSON.stringify(g, (k, v) => typeof v === "number" ? Math.round(v * 1e5) / 1e5 : v)) : null;
   const daten = {
     area: runde(state.area.feature),
@@ -1198,12 +1262,13 @@ function berichtHtml(autoDruck) {
     codes: mitPunkte ? { tag: Array.from(r.tag.codes), nacht: Array.from(r.nacht.codes) } : { tag: [], nacht: [] },
     stationen: r.plan.map((s) => ({ name: s.name, farbe: s.farbe, lat: s.lat, lng: s.lng })),
     ampel: ampel ? AMPEL.rot : null,
-    baender: ampel ? ampelDaten(r, "tag").baender : r.baender,
-    iso: Object.fromEntries(["tag", "nacht"].map((sz) => [sz, (ampel ? ampelDaten(r, sz).stationen : r[sz].stationen).map((t) => ({ gb: t.gb.map(runde) }))])),
+    ebenen: ampel ? Object.fromEntries(["tag", "nacht"].map((sz) => [sz, ampelDaten(r, sz, modus).ebenen.map((eb) => ({ farbe: eb.farbe, geoms: eb.geoms.filter(Boolean).map(runde) }))])) : null,
+    baender: r.baender,
+    iso: Object.fromEntries(["tag", "nacht"].map((sz) => [sz, ampel ? [] : r[sz].stationen.map((t) => ({ gb: t.gb.map(runde) }))])),
   };
   const legHtml = ampel
-    ? `<div class="hint" style="display:flex;flex-wrap:wrap;gap:4px 14px">Eintreffzeit nach Alarmierung:
-       ${ampelDaten(r, "tag").legende.map(([f, t]) => `<span><span class="farbe" style="background:${f}"></span> ${t}</span>`).join("")}</div>`
+    ? `<div class="hint" style="display:flex;flex-wrap:wrap;gap:4px 14px">${ampelDaten(r, "tag", modus).titel}:
+       ${ampelDaten(r, "tag", modus).legende.map(([f, t]) => `<span><span class="farbe" style="background:${f}"></span> ${t}</span>`).join("")}</div>`
     : `<div class="hint" style="display:flex;flex-wrap:wrap;gap:4px 14px">${r.basis === "eintreff" ? "Eintreffzeit nach Alarmierung:" : "Fahrzeit:"}
     ${r.baender.map((b, k) => `<span><span class="farbe" style="background:${b.farbe}"></span> ${bandLabel(r.baender, k)}</span>`).join("")}</div>`;
   const css = document.querySelector("style").textContent;
@@ -1273,7 +1338,10 @@ function karte(sz) {
   const gb = L.geoJSON(D.area, { style: { color: "#222", weight: 2.5, dashArray: "6 4", fill: false } }).addTo(m);
   m.createPane("baender"); m.getPane("baender").style.zIndex = 390; m.getPane("baender").style.opacity = 0.5;
   const br = L.svg({ pane: "baender" });
-  if (D.ampel) L.geoJSON(D.area, { renderer: br, interactive: false, style: { stroke: false, fillColor: D.ampel, fillOpacity: 1 } }).addTo(m);
+  if (D.ampel) {
+    L.geoJSON(D.area, { renderer: br, interactive: false, style: { stroke: false, fillColor: D.ampel, fillOpacity: 1 } }).addTo(m);
+    D.ebenen[sz].forEach((eb) => eb.geoms.forEach((g) => L.geoJSON(g, { renderer: br, interactive: false, style: { color: eb.farbe, weight: 1, opacity: 1, fillColor: eb.farbe, fillOpacity: 1 } }).addTo(m)));
+  }
   for (let j = D.baender.length - 1; j >= 0; j--) D.iso[sz].forEach((i) => {
     if (i.gb[j]) L.geoJSON(i.gb[j], { renderer: br, interactive: false, style: { color: D.baender[j].farbe, weight: 1, opacity: 1, fillColor: D.baender[j].farbe, fillOpacity: 1 } }).addTo(m);
   });
