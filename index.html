@@ -1,0 +1,1157 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hilfsfrist-Analyse Feuerwehr (Niedersachsen)</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://unpkg.com/@turf/turf@7.1.0/turf.min.js"></script>
+<style>
+  :root { --rot:#c62828; --gruen:#2e7d32; --gelb:#f9a825; --orange:#ef6c00; --grau:#757575; --rand:#d0d4da; --bg:#f6f7f9; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; font-size:14px; color:#1d1f23; }
+  #app { display:flex; height:100vh; }
+  #side { width:430px; min-width:340px; overflow-y:auto; background:var(--bg); border-right:1px solid var(--rand); }
+  #map { flex:1; }
+  header { background:var(--rot); color:#fff; padding:12px 14px; }
+  header h1 { font-size:17px; margin:0 0 2px; }
+  header .sub { font-size:12px; opacity:.9; }
+  details { border-bottom:1px solid var(--rand); background:#fff; }
+  details > summary { cursor:pointer; padding:10px 14px; font-weight:600; list-style:none; user-select:none; }
+  details > summary::before { content:"▸ "; color:var(--rot); }
+  details[open] > summary::before { content:"▾ "; }
+  .sec { padding:4px 14px 14px; }
+  label { display:block; margin:6px 0 2px; font-size:12px; color:#444; }
+  input[type=text], input[type=number], input[type=password], select { width:100%; padding:5px 7px; border:1px solid var(--rand); border-radius:4px; font-size:13px; }
+  .row { display:flex; gap:8px; align-items:flex-end; }
+  .row > * { flex:1; }
+  button { background:#fff; border:1px solid #9aa1ab; border-radius:4px; padding:6px 10px; cursor:pointer; font-size:13px; }
+  button:hover { background:#eef0f3; }
+  button.prim { background:var(--rot); color:#fff; border-color:var(--rot); font-weight:600; }
+  button.prim:hover { background:#a91f1f; }
+  button.aktiv { background:#ffe8e8; border-color:var(--rot); }
+  button:disabled { opacity:.5; cursor:default; }
+  .hint { font-size:12px; color:#5d636b; margin:6px 0; line-height:1.4; }
+  .warn { font-size:12px; color:#8a4b00; background:#fff4e0; border:1px solid #f3cf8f; padding:6px 8px; border-radius:4px; margin:6px 0; }
+  table { border-collapse:collapse; width:100%; font-size:12px; }
+  th, td { border-bottom:1px solid #e4e6ea; padding:4px 4px; text-align:left; vertical-align:top; }
+  th { background:#f0f2f5; font-weight:600; }
+  td.num, th.num { text-align:right; }
+  .station { border:1px solid var(--rand); border-radius:6px; padding:8px; margin:8px 0; background:#fff; }
+  .station .kopf { display:flex; gap:6px; align-items:center; }
+  .station .kopf input[type=text] { flex:1; font-weight:600; }
+  .farbe { width:14px; height:14px; border-radius:3px; display:inline-block; flex:none; }
+  .mini { padding:2px 7px; font-size:12px; }
+  .grid4 { display:grid; grid-template-columns:repeat(4, 1fr); gap:6px; }
+  .grid4 label { margin-top:4px; }
+  #status { padding:8px 14px; font-size:12px; background:#fff; border-bottom:1px solid var(--rand); min-height:34px; }
+  #status.busy::before { content:""; display:inline-block; width:10px; height:10px; border:2px solid var(--rot); border-right-color:transparent; border-radius:50%; animation:spin 0.8s linear infinite; margin-right:6px; vertical-align:-1px; }
+  @keyframes spin { to { transform:rotate(360deg);} }
+  .kpi { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin:8px 0; }
+  .kpi .k { border:1px solid var(--rand); border-radius:6px; padding:7px 9px; background:#fff; }
+  .kpi .k .t { font-size:11px; color:#555; }
+  .kpi .k .v { font-size:20px; font-weight:700; }
+  .ok { color:var(--gruen); } .mittel { color:var(--orange); } .schlecht { color:var(--rot); }
+  .szen { display:flex; gap:0; margin:8px 0; }
+  .szen button { flex:1; border-radius:0; }
+  .szen button:first-child { border-radius:4px 0 0 4px; }
+  .szen button:last-child { border-radius:0 4px 4px 0; }
+  .legend { background:#fff; padding:8px 10px; border-radius:6px; box-shadow:0 1px 4px rgba(0,0,0,.3); font-size:12px; line-height:1.6; }
+  .legend i { display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:6px; vertical-align:-1px; }
+  .fw-icon { background:var(--rot); color:#fff; border:2px solid #fff; border-radius:4px; font-weight:700; font-size:11px; text-align:center; line-height:20px; box-shadow:0 1px 4px rgba(0,0,0,.5); white-space:nowrap; }
+  .fw-icon.inaktiv { background:#888; }
+  .searchres { max-height:180px; overflow-y:auto; border:1px solid var(--rand); border-radius:4px; margin-top:4px; background:#fff; }
+  .searchres div { padding:5px 7px; cursor:pointer; border-bottom:1px solid #eee; font-size:12px; }
+  .searchres div:hover { background:#f3f4f6; }
+  .leaflet-container.setzen { cursor:crosshair; }
+  .src a { color:var(--rot); }
+</style>
+</head>
+<body>
+<div id="app">
+<aside id="side">
+  <header>
+    <h1>Hilfsfrist-Analyse</h1>
+    <div class="sub">Isochronen und Erreichungsgrad für Feuerwehrstandorte · Niedersachsen / AGBF / DIN 14011</div>
+  </header>
+  <div id="status">Bereit. Beginne mit dem Untersuchungsgebiet (1) und den Standorten (2).</div>
+
+  <details open id="d-gebiet">
+    <summary>1 · Untersuchungsgebiet</summary>
+    <div class="sec">
+      <label for="gebietSuche">Gemeinde / Samtgemeinde suchen (OSM-Grenze)</label>
+      <div class="row">
+        <input type="text" id="gebietSuche" placeholder="z. B. Samtgemeinde Harpstedt">
+        <button style="flex:none" id="btnGebietSuche">Suchen</button>
+      </div>
+      <div id="gebietErgebnisse"></div>
+      <div class="row" style="margin-top:8px">
+        <button id="btnAusschnitt">Kartenausschnitt verwenden</button>
+        <button id="btnGeojson">GeoJSON laden…</button>
+        <input type="file" id="fileGeojson" accept=".geojson,.json" hidden>
+      </div>
+      <div class="hint" id="gebietInfo">Kein Gebiet gewählt. Ohne Grenze wird beim Berechnen der aktuelle Kartenausschnitt verwendet.</div>
+      <label>Bezugspunkte für den Erreichungsgrad</label>
+      <div class="hint" style="margin:2px 0">
+        <label style="display:inline;font-size:13px;color:#1d1f23"><input type="radio" name="bezug" value="gebaeude" checked> Gebäude aus OpenStreetMap</label><br>
+        <label style="display:inline;font-size:13px;color:#999"><input type="radio" name="bezug" value="einsaetze" disabled> Einsatzorte aus CSV (in Vorbereitung)</label>
+      </div>
+      <label><input type="checkbox" id="nebengebaeude" checked> Nebengebäude ausschließen (Garagen, Schuppen, Carports …)</label>
+      <label for="ausschlussListe">Ausgeschlossene OSM-Gebäudetypen</label>
+      <input type="text" id="ausschlussListe" value="garage,garages,carport,shed,roof,hut,greenhouse,kiosk,toilets,service,transformer_tower,bunker,ruins,container,allotment_house,bridge,silo,storage_tank,construction,cabin">
+    </div>
+  </details>
+
+  <details open id="d-standorte">
+    <summary>2 · Feuerwehrhäuser</summary>
+    <div class="sec">
+      <div class="row">
+        <button id="btnSetzen" class="prim">+ Standort auf Karte setzen</button>
+      </div>
+      <label for="adresseSuche">oder Adresse suchen</label>
+      <div class="row">
+        <input type="text" id="adresseSuche" placeholder="z. B. Feuerwehrhaus Harpstedt">
+        <button style="flex:none" id="btnAdresse">Suchen</button>
+      </div>
+      <div id="adresseErgebnisse"></div>
+      <div class="hint">Marker lassen sich verschieben. Ausrückezeit = Zeit von der Alarmierung bis zum Ausrücken (Jahresmittel der Wehr). Funktionen = verfügbare Einsatzkräfte, die mit dem ersten Abmarsch ausrücken.</div>
+      <div id="stationListe"></div>
+    </div>
+  </details>
+
+  <details id="d-param">
+    <summary>3 · Planungsparameter</summary>
+    <div class="sec">
+      <label for="preset">Vorgabe</label>
+      <select id="preset">
+        <option value="nds">Niedersachsen (MI-Hinweise 2010): 9 Fkt. / 8 min · 15 Fkt. / 13 min</option>
+        <option value="agbf">AGBF-Bund (2015): 10 Fkt. / 8 min · 16 Fkt. / 13 min</option>
+        <option value="frei">Eigene Werte</option>
+      </select>
+      <div class="grid4">
+        <div><label>Stufe 1: Eintreffzeit [min]</label><input type="number" id="e1" step="0.5" min="1"></div>
+        <div><label>Stufe 1: Funktionen</label><input type="number" id="f1" step="1" min="1"></div>
+        <div><label>Stufe 2: Eintreffzeit [min]</label><input type="number" id="e2" step="0.5" min="1"></div>
+        <div><label>Stufe 2: Funktionen (kumuliert)</label><input type="number" id="f2" step="1" min="1"></div>
+      </div>
+      <div class="row">
+        <div><label>Ziel-Erreichungsgrad [%]</label><input type="number" id="ziel" step="1" min="1" max="100"></div>
+        <div><label>Kritische Grenze [%]</label><input type="number" id="kritisch" step="1" min="1" max="100"></div>
+        <div><label>Dispositionszeit [min] (info)</label><input type="number" id="dispo" step="0.5" min="0"></div>
+      </div>
+      <div class="row">
+        <div><label>Standard-Ausrückezeit Tag [min]</label><input type="number" id="defAusTag" step="0.5" min="0"></div>
+        <div><label>Standard-Ausrückezeit Nacht [min]</label><input type="number" id="defAusNacht" step="0.5" min="0"></div>
+      </div>
+      <div class="row">
+        <div><label>Standard-Funktionen Tag</label><input type="number" id="defFktTag" step="1" min="0"></div>
+        <div><label>Standard-Funktionen Nacht</label><input type="number" id="defFktNacht" step="1" min="0"></div>
+      </div>
+      <div class="hint" id="presetHinweis"></div>
+      <div class="hint">Zeitmodell: Die Fristen zählen ab Alarmierung. Fahrzeit je Standort = Eintreffzeit − Ausrückezeit. Die Hilfsfrist ab Notrufeingang ist Eintreffzeit + Dispositionszeit (z. B. 8 + 1,5 = 9,5 min).</div>
+    </div>
+  </details>
+
+  <details id="d-routing">
+    <summary>4 · Isochronen-Berechnung</summary>
+    <div class="sec">
+      <label for="provider">Verfahren</label>
+      <select id="provider">
+        <option value="valhalla" selected>Valhalla / FOSSGIS (Straßennetz, ohne Key)</option>
+        <option value="ors">OpenRouteService (Straßennetz, API-Key)</option>
+        <option value="kreis">Kreismethode (Luftlinie, offline)</option>
+      </select>
+      <div id="optOrs" hidden>
+        <label for="orsKey">OpenRouteService API-Key</label>
+        <input type="password" id="orsKey" placeholder="Key von openrouteservice.org (kostenlos)">
+        <label><input type="checkbox" id="orsKeyMerken"> Key in diesem Browser merken (localStorage)</label>
+        <label for="orsProfil">Fahrzeugprofil</label>
+        <select id="orsProfil">
+          <option value="driving-car">PKW (driving-car)</option>
+          <option value="driving-hgv">LKW (driving-hgv)</option>
+        </select>
+      </div>
+      <div id="optValhalla">
+        <label for="vhTopSpeed">Höchstgeschwindigkeit Einsatzfahrzeug [km/h]</label>
+        <input type="number" id="vhTopSpeed" value="60" min="10" max="250">
+        <div class="hint">Die MI-Hinweise setzen 40 km/h innerorts und 60 km/h außerorts an. Valhalla begrenzt hier die Höchstgeschwindigkeit, innerorts gelten die Straßenwerte des Netzes.</div>
+      </div>
+      <div id="optKreis" hidden>
+        <div class="row">
+          <div><label>Mittlere Geschwindigkeit [km/h]</label><input type="number" id="kreisV" value="50" min="5"></div>
+          <div><label>Umwegfaktor</label><input type="number" id="kreisUmweg" value="1.3" step="0.05" min="1"></div>
+        </div>
+        <div class="hint">Radius = Geschwindigkeit × Fahrzeit ÷ Umwegfaktor. Grob, nur zur Orientierung.</div>
+      </div>
+      <label for="faktor">Fahrzeitfaktor Einsatzfahrzeug</label>
+      <input type="number" id="faktor" value="1.0" step="0.05" min="0.3" max="2">
+      <div class="hint">1,0 = Einsatzfahrzeug fährt wie das Routing-Profil. Über 1 = schneller (Sonderrechte), unter 1 = langsamer (schweres Löschfahrzeug, Witterung). Angefragt wird Fahrzeit × Faktor.</div>
+    </div>
+  </details>
+
+  <details open id="d-erg">
+    <summary>5 · Berechnung und Ergebnisse</summary>
+    <div class="sec">
+      <button class="prim" id="btnBerechnen" style="width:100%;padding:9px">Erreichungsgrad berechnen</button>
+      <div class="szen">
+        <button id="szTag" class="aktiv">Tag</button>
+        <button id="szNacht">Nacht</button>
+      </div>
+      <div id="ergebnis"><div class="hint">Noch keine Berechnung.</div></div>
+    </div>
+  </details>
+
+  <details id="d-export">
+    <summary>6 · Export</summary>
+    <div class="sec">
+      <div class="row">
+        <button id="btnHtml">Bericht als HTML</button>
+        <button id="btnPdf">Bericht als PDF</button>
+      </div>
+      <div class="hint">PDF: Der Bericht öffnet sich in einem neuen Tab mit dem Druckdialog. Dort „Als PDF speichern“ wählen.</div>
+      <label for="berichtTitel">Titel des Berichts</label>
+      <input type="text" id="berichtTitel" value="Feuerwehrbedarfsplanung · Analyse der Hilfsfrist">
+      <div class="row" style="margin-top:10px">
+        <button id="btnSzenSave">Szenario speichern (.json)</button>
+        <button id="btnSzenLoad">Szenario laden…</button>
+        <input type="file" id="fileSzen" accept=".json" hidden>
+      </div>
+      <div class="hint">Die Szenario-Datei enthält Gebiet, Standorte und Parameter, aber keinen API-Key.</div>
+    </div>
+  </details>
+
+  <details id="d-info">
+    <summary>Begriffe und Quellen</summary>
+    <div class="sec src">
+      <table>
+        <tr><th>Begriff</th><th>Bedeutung im Tool</th></tr>
+        <tr><td>Hilfsfrist</td><td>Zeit vom Beginn der Notrufabfrage bis zum Eintreffen am Einsatzort (Dispositionszeit + Ausrücke- und Anfahrzeit).</td></tr>
+        <tr><td>Eintreffzeit</td><td>Zeit ab Alarmierung bis zum Eintreffen; Grundlage der Stufen 1 und 2.</td></tr>
+        <tr><td>Ausrückezeit</td><td>Alarmierung bis Ausrücken des Fahrzeugs; bei Freiwilligen Feuerwehren der größte Anteil.</td></tr>
+        <tr><td>Fahrzeit</td><td>Ausrücken bis Eintreffen; Länge der Isochrone.</td></tr>
+        <tr><td>Funktionsstärke</td><td>Anzahl eintreffender Einsatzfunktionen (z. B. Gruppe 1/8 = 9).</td></tr>
+        <tr><td>Erreichungsgrad</td><td>Anteil der Bezugspunkte, an denen Zeit und Funktionsstärke eingehalten werden.</td></tr>
+      </table>
+      <p class="hint">Begriffe angelehnt an DIN 14011 (Begriffe aus dem Feuerwehrwesen). Planungswerte nach:
+        <a href="https://www.mi.niedersachsen.de/download/224188/Hinweise_zur_Durchfuehrung_der_Brandschutzbedarfsplanung_in_Niedersachsen.pdf" target="_blank">MI Niedersachsen, Hinweise zur Durchführung der Brandschutzbedarfsplanung (2010)</a> und
+        <a href="https://www.staedtetag.de/files/dst/docs/Publikationen/Weitere-Publikationen/Archiv/qualitaetskriterien-brandschutzbedarfsplanung-handreichung-2017-agbf-bund.pdf" target="_blank">AGBF-Bund, Qualitätskriterien für die Bedarfsplanung (2015)</a>.
+        Kartendaten © OpenStreetMap-Mitwirkende.</p>
+      <p class="hint">Hinweis: Der räumliche Erreichungsgrad (Gebäude) ist eine Planungsabschätzung. Die AGBF definiert den Erreichungsgrad über reale, bemessungsrelevante Einsätze (mind. ca. 50 je Gebiet).</p>
+    </div>
+  </details>
+</aside>
+<div id="map"></div>
+</div>
+
+<script>
+"use strict";
+// ---------------------------------------------------------------------------
+// Vorgaben
+// ---------------------------------------------------------------------------
+const PRESETS = {
+  nds:  { e1: 8, f1: 9,  e2: 13, f2: 15, ziel: 90, kritisch: 80, dispo: 1.5,
+          hinweis: "Niedersachsen: 1. Einheit Löschgruppe (1/8 = 9 Funktionen) in 8 min, 2. Einheit Löschstaffel (+6) in 13 min nach Alarmierung. Ein Einsatzleiter als 16. Funktion soll möglichst zeitnah eintreffen; bei Bedarf Stufe 2 auf 16 setzen. Ziel 90 %, unter 80 % gilt die Leistungsfähigkeit als gefährdet." },
+  agbf: { e1: 8, f1: 10, e2: 13, f2: 16, ziel: 90, kritisch: 80, dispo: 1.5,
+          hinweis: "AGBF-Bund: 10 Funktionen in 8 min und 16 Funktionen in 13 min nach Alarmierung, Erreichungsgrad mindestens 90 %." },
+};
+const FARBEN = ["#1565c0","#6a1b9a","#00838f","#ad1457","#4e342e","#2e7d32","#ef6c00","#283593","#00695c","#827717","#5d4037","#37474f"];
+const STATUS = {
+  // Bitmaske je Bezugspunkt: 1 = erstes Fahrzeug in Stufe-1-Zeit, 2 = Stufe 1 mit Stärke, 4 = Stufe 2 mit Stärke
+  farbe(code) {
+    if ((code & 2) && (code & 4)) return "#2e7d32";   // alles erfüllt
+    if (code & 2) return "#9ccc65";                   // Stufe 1 erfüllt, Stufe 2 nicht
+    if (code & 1) return "#f9a825";                   // rechtzeitig, aber zu wenig Funktionen
+    return "#c62828";                                 // nicht rechtzeitig
+  },
+  text(code) {
+    if ((code & 2) && (code & 4)) return "Stufe 1 und 2 erfüllt";
+    if (code & 2) return "Stufe 1 erfüllt, Stufe 2 nicht";
+    if (code & 1) return "Rechtzeitig erreicht, Funktionsstärke unzureichend";
+    return "Nicht in der Eintreffzeit erreicht";
+  }
+};
+
+// ---------------------------------------------------------------------------
+// Zustand
+// ---------------------------------------------------------------------------
+const state = {
+  stations: [],          // {id, name, lat, lng, aktiv, aus:{tag,nacht}, fkt:{tag,nacht}, farbe}
+  area: null,            // {name, feature}
+  demand: null,          // {quelle, punkte:[{lng,lat,typ,ort}], orte:[{name,lng,lat}], areaKey}
+  results: null,         // {tag:{...}, nacht:{...}, params}
+  szenario: "tag",
+  nextId: 1,
+};
+const isoCache = new Map();
+
+// ---------------------------------------------------------------------------
+// Karte
+// ---------------------------------------------------------------------------
+const map = L.map("map", { preferCanvas: true }).setView([52.85, 8.6], 11);
+const basis = {
+  "OpenStreetMap": L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "© OpenStreetMap-Mitwirkende" }),
+  "basemap.de (farbig)": L.tileLayer("https://sgx.geodatenzentrum.de/wmts_basemapde/tile/1.0.0/de_basemapde_web_raster_farbe/default/GLOBAL_WEBMERCATOR/{z}/{y}/{x}.png", { maxZoom: 18, attribution: "© GeoBasis-DE / BKG, basemap.de" }),
+  "basemap.de (grau)": L.tileLayer("https://sgx.geodatenzentrum.de/wmts_basemapde/tile/1.0.0/de_basemapde_web_raster_grau/default/GLOBAL_WEBMERCATOR/{z}/{y}/{x}.png", { maxZoom: 18, attribution: "© GeoBasis-DE / BKG, basemap.de" }),
+};
+basis["OpenStreetMap"].addTo(map);
+const lyrGebiet = L.layerGroup().addTo(map);
+const lyrIso2 = L.layerGroup().addTo(map);
+const lyrIso1 = L.layerGroup().addTo(map);
+const lyrPunkte = L.layerGroup().addTo(map);
+const lyrStationen = L.layerGroup().addTo(map);
+L.control.layers(basis, {
+  "Untersuchungsgebiet": lyrGebiet,
+  "Isochronen Stufe 2": lyrIso2,
+  "Isochronen Stufe 1": lyrIso1,
+  "Gebäude (Ergebnis)": lyrPunkte,
+  "Feuerwehrhäuser": lyrStationen,
+}, { collapsed: true }).addTo(map);
+L.control.scale({ imperial: false }).addTo(map);
+const punktRenderer = L.canvas({ padding: 0.5 });
+
+const legende = L.control({ position: "bottomright" });
+legende.onAdd = () => {
+  const d = L.DomUtil.create("div", "legend");
+  d.innerHTML = `<b>Gebäude</b><br>
+    <i style="background:#2e7d32"></i>Stufe 1 und 2 erfüllt<br>
+    <i style="background:#9ccc65"></i>nur Stufe 1 erfüllt<br>
+    <i style="background:#f9a825"></i>rechtzeitig, zu wenig Funktionen<br>
+    <i style="background:#c62828"></i>nicht rechtzeitig erreicht<br>
+    <span style="display:inline-block;width:18px;border-top:2px solid #555;margin-right:4px;vertical-align:3px"></span>Isochrone Stufe 1<br>
+    <span style="display:inline-block;width:18px;border-top:2px dashed #555;margin-right:4px;vertical-align:3px"></span>Isochrone Stufe 2`;
+  return d;
+};
+legende.addTo(map);
+
+// ---------------------------------------------------------------------------
+// Hilfsfunktionen
+// ---------------------------------------------------------------------------
+const $ = (id) => document.getElementById(id);
+const num = (id) => parseFloat(String($(id).value).replace(",", "."));
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const pct = (x) => (x == null || isNaN(x)) ? "–" : (x * 100).toLocaleString("de-DE", { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + " %";
+const fmt = (x, d = 1) => (x == null || isNaN(x)) ? "–" : x.toLocaleString("de-DE", { maximumFractionDigits: d });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function setStatus(text, busy = false) {
+  const s = $("status");
+  s.textContent = text;
+  s.classList.toggle("busy", busy);
+}
+
+function bewertungKlasse(x, p) {
+  if (x == null) return "";
+  if (x * 100 >= p.ziel) return "ok";
+  if (x * 100 >= p.kritisch) return "mittel";
+  return "schlecht";
+}
+
+function getParams() {
+  return {
+    e1: num("e1"), f1: num("f1"), e2: num("e2"), f2: num("f2"),
+    ziel: num("ziel"), kritisch: num("kritisch"), dispo: num("dispo"),
+    provider: $("provider").value, orsProfil: $("orsProfil").value,
+    vhTopSpeed: num("vhTopSpeed"), kreisV: num("kreisV"), kreisUmweg: num("kreisUmweg"),
+    faktor: num("faktor") || 1,
+    preset: $("preset").value,
+    defAusTag: num("defAusTag"), defAusNacht: num("defAusNacht"),
+    defFktTag: num("defFktTag"), defFktNacht: num("defFktNacht"),
+  };
+}
+
+function setParams(p) {
+  for (const k of ["e1","f1","e2","f2","ziel","kritisch","dispo","vhTopSpeed","kreisV","kreisUmweg","faktor","defAusTag","defAusNacht","defFktTag","defFktNacht"]) {
+    if (p[k] != null && $(k)) $(k).value = p[k];
+  }
+  if (p.provider) $("provider").value = p.provider;
+  if (p.orsProfil) $("orsProfil").value = p.orsProfil;
+  if (p.preset) $("preset").value = p.preset;
+  presetHinweis();
+  providerUI();
+}
+
+function applyPreset(name) {
+  const p = PRESETS[name];
+  if (!p) return;
+  for (const k of ["e1","f1","e2","f2","ziel","kritisch","dispo"]) $(k).value = p[k];
+  presetHinweis();
+}
+function presetHinweis() {
+  const p = PRESETS[$("preset").value];
+  $("presetHinweis").textContent = p ? p.hinweis : "Eigene Werte. Bitte im Bericht begründen.";
+}
+
+// ---------------------------------------------------------------------------
+// Geometrie: schneller Punkt-in-Polygon-Test
+// ---------------------------------------------------------------------------
+function preparePoly(geom) {
+  if (!geom) return null;
+  const polys = geom.type === "Polygon" ? [geom.coordinates] : geom.type === "MultiPolygon" ? geom.coordinates : [];
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  const parts = polys.map((rings) => rings.map((ring) => {
+    const a = new Float64Array(ring.length * 2);
+    ring.forEach((c, i) => {
+      a[2 * i] = c[0]; a[2 * i + 1] = c[1];
+      if (c[0] < minX) minX = c[0]; if (c[0] > maxX) maxX = c[0];
+      if (c[1] < minY) minY = c[1]; if (c[1] > maxY) maxY = c[1];
+    });
+    return a;
+  }));
+  return { bbox: [minX, minY, maxX, maxY], parts };
+}
+function inRing(x, y, a) {
+  let inside = false;
+  const n = a.length / 2;
+  for (let i = 0, j = n - 1; i < n; j = i++) {
+    const xi = a[2 * i], yi = a[2 * i + 1], xj = a[2 * j], yj = a[2 * j + 1];
+    if (((yi > y) !== (yj > y)) && (x < (xj - xi) * (y - yi) / (yj - yi) + xi)) inside = !inside;
+  }
+  return inside;
+}
+function inPoly(x, y, P) {
+  if (!P) return false;
+  const b = P.bbox;
+  if (x < b[0] || x > b[2] || y < b[1] || y > b[3]) return false;
+  for (const rings of P.parts) {
+    if (!inRing(x, y, rings[0])) continue;
+    let hole = false;
+    for (let k = 1; k < rings.length; k++) if (inRing(x, y, rings[k])) { hole = true; break; }
+    if (!hole) return true;
+  }
+  return false;
+}
+function featureFromGeoJSON(gj) {
+  // Vereinigt alle Flächen einer Datei zu einem Feature
+  let feats = [];
+  if (gj.type === "FeatureCollection") feats = gj.features;
+  else if (gj.type === "Feature") feats = [gj];
+  else if (gj.type === "Polygon" || gj.type === "MultiPolygon") feats = [{ type: "Feature", properties: {}, geometry: gj }];
+  feats = feats.filter((f) => f.geometry && /Polygon/.test(f.geometry.type));
+  if (!feats.length) throw new Error("Keine Fläche in der Datei gefunden.");
+  if (feats.length === 1) return feats[0];
+  const multi = [];
+  feats.forEach((f) => f.geometry.type === "Polygon" ? multi.push(f.geometry.coordinates) : multi.push(...f.geometry.coordinates));
+  return { type: "Feature", properties: {}, geometry: { type: "MultiPolygon", coordinates: multi } };
+}
+
+// ---------------------------------------------------------------------------
+// Untersuchungsgebiet
+// ---------------------------------------------------------------------------
+function setArea(name, feature, zoom = true) {
+  state.area = feature ? { name, feature } : null;
+  state.demand = null;
+  invalidate();
+  lyrGebiet.clearLayers();
+  if (feature) {
+    const l = L.geoJSON(feature, { style: { color: "#222", weight: 2.5, dashArray: "6 4", fill: false }, interactive: false }).addTo(lyrGebiet);
+    if (zoom) map.fitBounds(l.getBounds(), { padding: [20, 20] });
+    let km2 = null;
+    try { km2 = turf.area(feature) / 1e6; } catch (e) {}
+    $("gebietInfo").innerHTML = `Gebiet: <b>${esc(name)}</b>${km2 ? " · " + fmt(km2, 1) + " km²" : ""} <button class="mini" id="btnGebietWeg">entfernen</button>`;
+    $("btnGebietWeg").onclick = () => setArea(null, null);
+  } else {
+    $("gebietInfo").textContent = "Kein Gebiet gewählt. Ohne Grenze wird beim Berechnen der aktuelle Kartenausschnitt verwendet.";
+  }
+}
+
+async function nominatim(q, polygon) {
+  const url = "https://nominatim.openstreetmap.org/search?format=jsonv2&countrycodes=de&accept-language=de&limit=8"
+    + (polygon ? "&polygon_geojson=1&polygon_threshold=0.0005" : "") + "&q=" + encodeURIComponent(q);
+  const r = await fetch(url, { headers: { "Accept": "application/json" } });
+  if (!r.ok) throw new Error("Nominatim antwortet mit " + r.status);
+  return r.json();
+}
+
+async function gebietSuchen() {
+  const q = $("gebietSuche").value.trim();
+  if (!q) return;
+  const box = $("gebietErgebnisse");
+  box.innerHTML = "";
+  setStatus("Suche Gebiet …", true);
+  try {
+    const res = (await nominatim(q, true)).filter((r) => r.geojson && /Polygon/.test(r.geojson.type));
+    if (!res.length) { setStatus("Keine Fläche gefunden. Tipp: „Samtgemeinde …“ oder „Gemeinde …“ eingeben."); return; }
+    const div = document.createElement("div");
+    div.className = "searchres";
+    res.forEach((r) => {
+      const e = document.createElement("div");
+      e.innerHTML = `<b>${esc(r.name || r.display_name.split(",")[0])}</b> <span style="color:#777">(${esc(r.type)})</span><br><span style="color:#777">${esc(r.display_name)}</span>`;
+      e.onclick = () => {
+        setArea(r.name || r.display_name.split(",")[0], { type: "Feature", properties: { name: r.name }, geometry: r.geojson });
+        box.innerHTML = "";
+        setStatus("Gebiet gesetzt. Jetzt Feuerwehrhäuser setzen.");
+      };
+      div.appendChild(e);
+    });
+    box.appendChild(div);
+    setStatus(res.length + " Treffer. Bitte auswählen.");
+  } catch (e) {
+    setStatus("Fehler bei der Gebietssuche: " + e.message);
+  }
+}
+
+function boundsFeature() {
+  const b = map.getBounds();
+  return turf.bboxPolygon([b.getWest(), b.getSouth(), b.getEast(), b.getNorth()]);
+}
+
+// ---------------------------------------------------------------------------
+// Standorte
+// ---------------------------------------------------------------------------
+let setzModus = false;
+function toggleSetzen(on) {
+  setzModus = on ?? !setzModus;
+  $("btnSetzen").textContent = setzModus ? "Klick in die Karte … (Abbrechen)" : "+ Standort auf Karte setzen";
+  map.getContainer().classList.toggle("setzen", setzModus);
+}
+
+function addStation(lat, lng, name) {
+  const p = getParams();
+  const id = state.nextId++;
+  const s = {
+    id, name: name || "FF Standort " + id, lat, lng, aktiv: true,
+    aus: { tag: isNaN(p.defAusTag) ? 5 : p.defAusTag, nacht: isNaN(p.defAusNacht) ? 4 : p.defAusNacht },
+    fkt: { tag: isNaN(p.defFktTag) ? 9 : p.defFktTag, nacht: isNaN(p.defFktNacht) ? 9 : p.defFktNacht },
+    farbe: FARBEN[(id - 1) % FARBEN.length],
+  };
+  state.stations.push(s);
+  invalidate();
+  renderStations();
+  return s;
+}
+
+function stationIcon(s) {
+  const kurz = s.name.length > 18 ? s.name.slice(0, 17) + "…" : s.name;
+  return L.divIcon({ className: "", html: `<div class="fw-icon ${s.aktiv ? "" : "inaktiv"}" style="padding:0 5px;border-left:6px solid ${s.farbe}">🚒 ${esc(kurz)}</div>`, iconSize: null, iconAnchor: [12, 12] });
+}
+
+function renderStations() {
+  lyrStationen.clearLayers();
+  const liste = $("stationListe");
+  liste.innerHTML = "";
+  if (!state.stations.length) {
+    liste.innerHTML = '<div class="hint">Noch keine Standorte.</div>';
+  }
+  state.stations.forEach((s) => {
+    const m = L.marker([s.lat, s.lng], { draggable: true, icon: stationIcon(s) }).addTo(lyrStationen);
+    m.on("dragend", () => {
+      const ll = m.getLatLng();
+      s.lat = ll.lat; s.lng = ll.lng;
+      invalidate();
+      setStatus(`„${s.name}“ verschoben. Bitte neu berechnen.`);
+    });
+    const el = document.createElement("div");
+    el.className = "station";
+    el.innerHTML = `
+      <div class="kopf">
+        <span class="farbe" style="background:${s.farbe}"></span>
+        <input type="text" value="${esc(s.name)}" data-k="name">
+        <label style="margin:0;white-space:nowrap"><input type="checkbox" data-k="aktiv" ${s.aktiv ? "checked" : ""}> aktiv</label>
+      </div>
+      <div class="grid4">
+        <div><label>Ausrücken Tag [min]</label><input type="number" step="0.5" min="0" value="${s.aus.tag}" data-k="aus.tag"></div>
+        <div><label>Ausrücken Nacht [min]</label><input type="number" step="0.5" min="0" value="${s.aus.nacht}" data-k="aus.nacht"></div>
+        <div><label>Funktionen Tag</label><input type="number" step="1" min="0" value="${s.fkt.tag}" data-k="fkt.tag"></div>
+        <div><label>Funktionen Nacht</label><input type="number" step="1" min="0" value="${s.fkt.nacht}" data-k="fkt.nacht"></div>
+      </div>
+      <div class="row" style="margin-top:6px;justify-content:flex-end">
+        <span class="hint" style="flex:1;margin:0">${s.lat.toFixed(5)}, ${s.lng.toFixed(5)}</span>
+        <button class="mini" data-a="zoom" style="flex:none">Zeigen</button>
+        <button class="mini" data-a="del" style="flex:none">Löschen</button>
+      </div>`;
+    el.querySelectorAll("input").forEach((inp) => {
+      inp.addEventListener("change", () => {
+        const k = inp.dataset.k;
+        if (k === "name") s.name = inp.value.trim() || s.name;
+        else if (k === "aktiv") s.aktiv = inp.checked;
+        else { const [a, b] = k.split("."); s[a][b] = parseFloat(inp.value.replace(",", ".")) || 0; }
+        invalidate();
+        renderStations();
+      });
+    });
+    el.querySelector('[data-a="zoom"]').onclick = () => map.setView([s.lat, s.lng], 14);
+    el.querySelector('[data-a="del"]').onclick = () => {
+      state.stations = state.stations.filter((x) => x !== s);
+      invalidate();
+      renderStations();
+    };
+    liste.appendChild(el);
+  });
+}
+
+async function adresseSuchen() {
+  const q = $("adresseSuche").value.trim();
+  if (!q) return;
+  const box = $("adresseErgebnisse");
+  box.innerHTML = "";
+  setStatus("Suche Adresse …", true);
+  try {
+    const res = await nominatim(q, false);
+    if (!res.length) { setStatus("Nichts gefunden."); return; }
+    const div = document.createElement("div");
+    div.className = "searchres";
+    res.forEach((r) => {
+      const e = document.createElement("div");
+      e.innerHTML = `${esc(r.display_name)}`;
+      e.onclick = () => {
+        const lat = parseFloat(r.lat), lng = parseFloat(r.lon);
+        const nm = r.name && /feuerwehr/i.test(r.name) ? r.name : "FF " + (r.address?.village || r.display_name.split(",")[0]);
+        addStation(lat, lng, nm);
+        map.setView([lat, lng], Math.max(map.getZoom(), 13));
+        box.innerHTML = "";
+        setStatus(`Standort „${nm}“ angelegt.`);
+      };
+      div.appendChild(e);
+    });
+    box.appendChild(div);
+    setStatus(res.length + " Treffer. Klick legt einen Standort an.");
+  } catch (e) {
+    setStatus("Fehler bei der Adresssuche: " + e.message);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Bezugspunkte: Gebäude aus OSM (Overpass). Einsatzorte (CSV) folgen später.
+// ---------------------------------------------------------------------------
+const OVERPASS = ["https://overpass-api.de/api/interpreter", "https://overpass.private.coffee/api/interpreter"];
+
+async function overpass(query) {
+  let letzter;
+  for (const url of OVERPASS) {
+    try {
+      const r = await fetch(url, { method: "POST", body: "data=" + encodeURIComponent(query), headers: { "Content-Type": "application/x-www-form-urlencoded" } });
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      return await r.json();
+    } catch (e) { letzter = e; }
+  }
+  throw new Error("Overpass nicht erreichbar (" + (letzter?.message || "") + ")");
+}
+
+async function ladeGebaeude(areaFeature) {
+  const bb = turf.bbox(areaFeature);
+  const flaeche = turf.area(turf.bboxPolygon(bb)) / 1e6;
+  if (flaeche > 2500) throw new Error(`Gebiet zu groß (${fmt(flaeche, 0)} km² Rechteck). Bitte kleineres Gebiet wählen.`);
+  const b = `${bb[1]},${bb[0]},${bb[3]},${bb[2]}`;
+  const q = `[out:json][timeout:180];
+(way["building"](${b});relation["building"](${b}););out center tags qt;
+node["place"~"^(city|town|village|hamlet|suburb|quarter|isolated_dwelling|farm)$"](${b});out qt;`;
+  const data = await overpass(q);
+  const ausschluss = $("nebengebaeude").checked
+    ? new Set($("ausschlussListe").value.split(",").map((x) => x.trim()).filter(Boolean)) : new Set();
+  const P = preparePoly(areaFeature.geometry);
+  const punkte = [], orte = [];
+  for (const el of data.elements) {
+    if (el.type === "node" && el.tags?.place) {
+      if (inPoly(el.lon, el.lat, P)) orte.push({ name: el.tags.name || "(ohne Namen)", lng: el.lon, lat: el.lat, place: el.tags.place });
+      continue;
+    }
+    const c = el.center;
+    if (!c) continue;
+    const typ = el.tags?.building || "yes";
+    if (ausschluss.has(typ)) continue;
+    if (!inPoly(c.lon, c.lat, P)) continue;
+    punkte.push({ lng: c.lon, lat: c.lat, typ });
+  }
+  return { quelle: "OSM-Gebäude", punkte, orte: zuordnungOrte(punkte, orte) };
+}
+
+// Einzelgehöfte und Höfe nur als Ortsteil verwenden, wenn sonst nichts in der Nähe ist
+function zuordnungOrte(punkte, orte) {
+  const haupt = orte.filter((o) => !["isolated_dwelling", "farm"].includes(o.place));
+  const liste = haupt.length ? haupt : orte;
+  if (!liste.length) { punkte.forEach((p) => p.ort = -1); return []; }
+  const cosLat = Math.cos((liste[0].lat * Math.PI) / 180);
+  for (const p of punkte) {
+    let best = -1, bd = Infinity;
+    for (let i = 0; i < liste.length; i++) {
+      const dx = (p.lng - liste[i].lng) * cosLat, dy = p.lat - liste[i].lat;
+      const d = dx * dx + dy * dy;
+      if (d < bd) { bd = d; best = i; }
+    }
+    p.ort = best;
+  }
+  return liste;
+}
+
+// Vorbereitung für spätere Einsatzdaten: Punkte im gleichen Format setzen
+function setDemandPoints(quelle, punkte, orte = []) {
+  state.demand = { quelle, punkte, orte: zuordnungOrte(punkte, orte) };
+  invalidate();
+}
+
+// ---------------------------------------------------------------------------
+// Isochronen
+// ---------------------------------------------------------------------------
+function cacheKey(p, s, minuten) {
+  const pv = p.provider === "ors" ? `ors|${p.orsProfil}` : p.provider === "valhalla" ? `vh|${p.vhTopSpeed}` : `kr|${p.kreisV}|${p.kreisUmweg}`;
+  return `${pv}|${s.lat.toFixed(6)},${s.lng.toFixed(6)}|${minuten.toFixed(3)}`;
+}
+
+// Liefert Map: Minuten (angefragt) -> GeoJSON-Geometrie
+async function isochronen(p, s, minutenListe) {
+  const out = new Map();
+  const fehlend = [];
+  for (const m of minutenListe) {
+    const k = cacheKey(p, s, m);
+    if (isoCache.has(k)) out.set(m, isoCache.get(k)); else fehlend.push(m);
+  }
+  if (!fehlend.length) return out;
+  fehlend.sort((a, b) => a - b);
+  let geoms;
+  if (p.provider === "kreis") {
+    geoms = fehlend.map((m) => turf.circle([s.lng, s.lat], (p.kreisV * m / 60) / p.kreisUmweg, { steps: 96, units: "kilometers" }).geometry);
+  } else if (p.provider === "ors") {
+    const key = $("orsKey").value.trim();
+    if (!key) throw new Error("Bitte einen OpenRouteService-API-Key eintragen (Abschnitt 4) oder ein anderes Verfahren wählen.");
+    if (fehlend.some((m) => m > 60)) throw new Error("OpenRouteService erlaubt höchstens 60 min Fahrzeit.");
+    const body = { locations: [[s.lng, s.lat]], range: fehlend.map((m) => Math.round(m * 60)), range_type: "time" };
+    const r = await fetchRetry(`https://api.openrouteservice.org/v2/isochrones/${p.orsProfil}`, {
+      method: "POST", headers: { "Authorization": key, "Content-Type": "application/json", "Accept": "application/geo+json" }, body: JSON.stringify(body),
+    });
+    const fc = await r.json();
+    if (!fc.features) throw new Error("OpenRouteService: " + (fc.error?.message || JSON.stringify(fc.error || fc).slice(0, 200)));
+    geoms = fehlend.map((m) => {
+      const sek = Math.round(m * 60);
+      const f = fc.features.reduce((a, b) => Math.abs(b.properties.value - sek) < Math.abs((a?.properties.value ?? 1e9) - sek) ? b : a, null);
+      return f?.geometry || null;
+    });
+  } else {
+    geoms = [];
+    for (let i = 0; i < fehlend.length; i += 4) {
+      const teil = fehlend.slice(i, i + 4);
+      const req = {
+        locations: [{ lat: s.lat, lon: s.lng }], costing: "auto",
+        costing_options: { auto: { top_speed: Math.round(p.vhTopSpeed || 60) } },
+        contours: teil.map((m) => ({ time: Math.round(m * 100) / 100 })), polygons: true, denoise: 0.3, generalize: 30,
+      };
+      const r = await fetchRetry("https://valhalla1.openstreetmap.de/isochrone?json=" + encodeURIComponent(JSON.stringify(req)));
+      const fc = await r.json();
+      if (!fc.features) throw new Error("Valhalla: " + (fc.error || JSON.stringify(fc).slice(0, 200)));
+      for (const m of teil) {
+        const f = fc.features.reduce((a, b) => Math.abs(b.properties.contour - m) < Math.abs((a?.properties.contour ?? 1e9) - m) ? b : a, null);
+        geoms.push(f?.geometry || null);
+      }
+    }
+  }
+  fehlend.forEach((m, i) => {
+    let g = geoms[i];
+    if (g && g.type === "LineString") g = { type: "Polygon", coordinates: [g.coordinates] };
+    isoCache.set(cacheKey(p, s, m), g);
+    out.set(m, g);
+  });
+  return out;
+}
+
+async function fetchRetry(url, opts, versuche = 3) {
+  for (let i = 0; i < versuche; i++) {
+    const r = await fetch(url, opts);
+    if (r.status === 429 && i < versuche - 1) { setStatus("Anfragelimit erreicht, warte kurz …", true); await sleep(4000 * (i + 1)); continue; }
+    if (!r.ok && r.status !== 400) throw new Error(`HTTP ${r.status} von ${new URL(url).host}`);
+    return r;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Berechnung
+// ---------------------------------------------------------------------------
+function invalidate() {
+  state.results = null;
+  lyrIso1.clearLayers(); lyrIso2.clearLayers(); lyrPunkte.clearLayers();
+  $("ergebnis").innerHTML = '<div class="hint">Eingaben geändert. Bitte (neu) berechnen.</div>';
+}
+
+let laeuft = false;
+async function berechnen() {
+  if (laeuft) return;
+  const p = getParams();
+  const aktive = state.stations.filter((s) => s.aktiv);
+  if (!aktive.length) { setStatus("Bitte mindestens einen aktiven Standort setzen."); return; }
+  if ([p.e1, p.f1, p.e2, p.f2].some((x) => isNaN(x) || x <= 0)) { setStatus("Bitte die Planungsparameter prüfen."); return; }
+  laeuft = true; $("btnBerechnen").disabled = true;
+  try {
+    let area = state.area;
+    if (!area) {
+      area = { name: "Kartenausschnitt", feature: boundsFeature() };
+      state.area = area;
+      setArea(area.name, area.feature, false);
+    }
+    if (!state.demand) {
+      setStatus("Lade Gebäude aus OpenStreetMap … (kann bei großen Gebieten 30–60 s dauern)", true);
+      state.demand = await ladeGebaeude(area.feature);
+      if (!state.demand.punkte.length) throw new Error("Im Gebiet wurden keine Gebäude gefunden.");
+    }
+    const punkte = state.demand.punkte;
+
+    // Fahrzeiten je Standort und Szenario
+    const plan = aktive.map((s) => {
+      const fz = {};
+      for (const sz of ["tag", "nacht"]) fz[sz] = { s1: p.e1 - s.aus[sz], s2: p.e2 - s.aus[sz] };
+      return { s, fz };
+    });
+    const isoByStation = new Map();
+    let i = 0;
+    for (const { s, fz } of plan) {
+      i++;
+      setStatus(`Berechne Isochronen ${i}/${plan.length}: ${s.name} …`, true);
+      const minuten = [...new Set(["tag", "nacht"].flatMap((sz) => [fz[sz].s1, fz[sz].s2]).filter((m) => m > 0).map((m) => +(m * p.faktor).toFixed(3)))];
+      isoByStation.set(s.id, minuten.length ? await isochronen(p, s, minuten) : new Map());
+      if (p.provider === "ors" && i < plan.length) await sleep(350);
+    }
+
+    setStatus(`Werte ${punkte.length.toLocaleString("de-DE")} Gebäude aus …`, true);
+    await sleep(10);
+    const res = { params: p, quelle: state.demand.quelle, n: punkte.length, tag: null, nacht: null, plan: [] };
+    for (const sz of ["tag", "nacht"]) {
+      res[sz] = await auswerten(p, sz, plan, isoByStation, punkte, area.feature);
+    }
+    res.plan = plan.map(({ s, fz }) => ({ id: s.id, name: s.name, farbe: s.farbe, lat: s.lat, lng: s.lng, aus: { ...s.aus }, fkt: { ...s.fkt }, fz }));
+    state.results = res;
+    renderErgebnis();
+    renderKarte();
+    setStatus(`Fertig: ${punkte.length.toLocaleString("de-DE")} Gebäude, ${aktive.length} Standort(e) ausgewertet.`);
+  } catch (e) {
+    console.error(e);
+    setStatus("Fehler: " + e.message);
+  } finally {
+    laeuft = false; $("btnBerechnen").disabled = false;
+  }
+}
+
+async function auswerten(p, sz, plan, isoByStation, punkte, areaFeature) {
+  const st = plan.map(({ s, fz }) => {
+    const iso = isoByStation.get(s.id);
+    const g1 = fz[sz].s1 > 0 ? iso.get(+(fz[sz].s1 * p.faktor).toFixed(3)) : null;
+    const g2 = fz[sz].s2 > 0 ? iso.get(+(fz[sz].s2 * p.faktor).toFixed(3)) : null;
+    return { s, fkt: s.fkt[sz], fz1: fz[sz].s1, fz2: fz[sz].s2, g1, g2, P1: preparePoly(g1), P2: preparePoly(g2), n1: 0, allein: 0 };
+  });
+  const codes = new Uint8Array(punkte.length);
+  const sum1 = new Uint16Array(punkte.length), sum2 = new Uint16Array(punkte.length);
+  let cZeit = 0, cS1 = 0, cS2 = 0, cAlle = 0;
+  const orte = state.demand.orte.map((o) => ({ name: o.name, n: 0, zeit: 0, s1: 0, s2: 0, alle: 0 }));
+  for (let i = 0; i < punkte.length; i++) {
+    const x = punkte[i].lng, y = punkte[i].lat;
+    let f1 = 0, f2 = 0, anz1 = 0, letzter = -1;
+    for (let k = 0; k < st.length; k++) {
+      const t = st[k];
+      if (t.P1 && inPoly(x, y, t.P1)) { f1 += t.fkt; anz1++; letzter = k; t.n1++; }
+      if (t.P2 && inPoly(x, y, t.P2)) f2 += t.fkt;
+    }
+    if (anz1 === 1) st[letzter].allein++;
+    let c = 0;
+    if (anz1 > 0) c |= 1;
+    if (f1 >= p.f1) c |= 2;
+    if (f2 >= p.f2) c |= 4;
+    codes[i] = c; sum1[i] = f1; sum2[i] = f2;
+    if (c & 1) cZeit++;
+    if (c & 2) cS1++;
+    if (c & 4) cS2++;
+    if ((c & 2) && (c & 4)) cAlle++;
+    const o = punkte[i].ort;
+    if (o >= 0 && orte[o]) {
+      const O = orte[o]; O.n++;
+      if (c & 1) O.zeit++; if (c & 2) O.s1++; if (c & 4) O.s2++; if ((c & 2) && (c & 4)) O.alle++;
+    }
+    if (i % 5000 === 4999) await sleep(0);
+  }
+  const n = punkte.length;
+  // Flächenabdeckung Stufe 1 (nur Zeit)
+  let flaeche = null;
+  try {
+    const polys = st.filter((t) => t.g1).map((t) => ({ type: "Feature", properties: {}, geometry: t.g1 }));
+    if (polys.length) {
+      let u = polys.length === 1 ? polys[0] : turf.union(turf.featureCollection(polys));
+      const schnitt = turf.intersect(turf.featureCollection([u, areaFeature]));
+      flaeche = schnitt ? turf.area(schnitt) / turf.area(areaFeature) : 0;
+    } else flaeche = 0;
+  } catch (e) { console.warn("Flächenberechnung fehlgeschlagen", e); }
+  return {
+    codes, sum1, sum2, flaeche,
+    eg: { zeit: cZeit / n, s1: cS1 / n, s2: cS2 / n, alle: cAlle / n },
+    stationen: st.map((t) => ({ id: t.s.id, name: t.s.name, farbe: t.s.farbe, fkt: t.fkt, fz1: t.fz1, fz2: t.fz2, n1: t.n1, allein: t.allein, g1: t.g1, g2: t.g2 })),
+    orte: orte.filter((o) => o.n > 0).sort((a, b) => a.alle / a.n - b.alle / b.n),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Darstellung
+// ---------------------------------------------------------------------------
+function renderKarte() {
+  lyrIso1.clearLayers(); lyrIso2.clearLayers(); lyrPunkte.clearLayers();
+  const r = state.results;
+  if (!r) return;
+  const e = r[state.szenario];
+  e.stationen.forEach((t) => {
+    if (t.g2) L.geoJSON(t.g2, { style: { color: t.farbe, weight: 1.5, dashArray: "5 5", fillOpacity: 0.04 }, interactive: false }).addTo(lyrIso2);
+    if (t.g1) L.geoJSON(t.g1, { style: { color: t.farbe, weight: 2, fillOpacity: 0.12 } })
+      .bindTooltip(`${esc(t.name)}: Fahrzeit Stufe 1 ${fmt(t.fz1)} min`, { sticky: true }).addTo(lyrIso1);
+  });
+  const punkte = state.demand.punkte;
+  for (let i = 0; i < punkte.length; i++) {
+    const c = e.codes[i];
+    const m = L.circleMarker([punkte[i].lat, punkte[i].lng], { renderer: punktRenderer, radius: 2.5, stroke: false, fillColor: STATUS.farbe(c), fillOpacity: 0.9 });
+    m.on("click", () => {
+      const ort = punkte[i].ort >= 0 ? state.demand.orte[punkte[i].ort]?.name : null;
+      m.bindPopup(`<b>${STATUS.text(c)}</b><br>Gebäudetyp: ${esc(punkte[i].typ)}${ort ? "<br>Ortsteil: " + esc(ort) : ""}<br>
+        Funktionen in ${fmt(r.params.e1)} min: <b>${e.sum1[i]}</b> (Soll ${r.params.f1})<br>
+        Funktionen in ${fmt(r.params.e2)} min: <b>${e.sum2[i]}</b> (Soll ${r.params.f2})`).openPopup();
+    });
+    m.addTo(lyrPunkte);
+  }
+}
+
+function kpiHtml(e, p) {
+  const k = (t, v, cls = bewertungKlasse(v, p)) => `<div class="k"><div class="t">${t}</div><div class="v ${cls}">${pct(v)}</div></div>`;
+  return `<div class="kpi">
+    ${k(`Stufe 1: ${p.f1} Fkt. in ${fmt(p.e1)} min`, e.eg.s1)}
+    ${k(`Stufe 2: ${p.f2} Fkt. in ${fmt(p.e2)} min`, e.eg.s2)}
+    ${k("Erreichungsgrad gesamt (Stufe 1 und 2)", e.eg.alle)}
+    ${k(`Erstes Fahrzeug in ${fmt(p.e1)} min (nur Zeit)`, e.eg.zeit)}
+  </div>
+  <div class="hint">Fläche innerhalb der Stufe-1-Isochronen: <b>${pct(e.flaeche)}</b> des Gebiets. Ziel ${fmt(p.ziel, 0)} %, kritisch unter ${fmt(p.kritisch, 0)} %.</div>`;
+}
+
+function stationTabelle(e) {
+  return `<table><tr><th>Standort</th><th class="num">Fkt.</th><th class="num">Fahrzeit S1/S2 [min]</th><th class="num">Gebäude in S1</th><th class="num">nur hier</th></tr>
+    ${e.stationen.map((t) => `<tr><td><span class="farbe" style="background:${t.farbe}"></span> ${esc(t.name)}</td><td class="num">${t.fkt}</td>
+      <td class="num">${t.fz1 > 0 ? fmt(t.fz1) : "<span class='schlecht'>0</span>"} / ${t.fz2 > 0 ? fmt(t.fz2) : "0"}</td><td class="num">${t.n1.toLocaleString("de-DE")}</td><td class="num">${t.allein.toLocaleString("de-DE")}</td></tr>`).join("")}
+  </table>
+  <div class="hint">„nur hier“: Gebäude, die in der Stufe-1-Zeit ausschließlich von diesem Standort erreicht werden.</div>`;
+}
+
+function orteTabelle(e, p) {
+  if (!e.orte.length) return "";
+  return `<table><tr><th>Ortsteil</th><th class="num">Gebäude</th><th class="num">Stufe 1</th><th class="num">Stufe 2</th><th class="num">Gesamt</th></tr>
+    ${e.orte.map((o) => `<tr><td>${esc(o.name)}</td><td class="num">${o.n}</td><td class="num ${bewertungKlasse(o.s1 / o.n, p)}">${pct(o.s1 / o.n)}</td><td class="num ${bewertungKlasse(o.s2 / o.n, p)}">${pct(o.s2 / o.n)}</td><td class="num ${bewertungKlasse(o.alle / o.n, p)}">${pct(o.alle / o.n)}</td></tr>`).join("")}
+  </table><div class="hint">Gebäude werden der nächstgelegenen Ortschaft (OSM place) zugeordnet. Sortiert nach Gesamtwert, schwächste zuerst.</div>`;
+}
+
+function renderErgebnis() {
+  const r = state.results;
+  if (!r) return;
+  const e = r[state.szenario], p = r.params;
+  const andere = state.szenario === "tag" ? "nacht" : "tag";
+  $("ergebnis").innerHTML = `
+    <div class="hint">${r.n.toLocaleString("de-DE")} Gebäude im Gebiet „${esc(state.area?.name)}“ · Szenario <b>${state.szenario === "tag" ? "Tag" : "Nacht"}</b>
+      (zum Vergleich ${andere === "tag" ? "Tag" : "Nacht"}: gesamt ${pct(r[andere].eg.alle)})</div>
+    ${kpiHtml(e, p)}
+    <h4 style="margin:12px 0 4px">Standorte</h4>${stationTabelle(e)}
+    ${e.orte.length ? `<h4 style="margin:12px 0 4px">Ortsteile</h4>${orteTabelle(e, p)}` : ""}`;
+}
+
+function setSzenario(sz) {
+  state.szenario = sz;
+  $("szTag").classList.toggle("aktiv", sz === "tag");
+  $("szNacht").classList.toggle("aktiv", sz === "nacht");
+  if (state.results) { renderErgebnis(); renderKarte(); }
+}
+
+function providerUI() {
+  const v = $("provider").value;
+  $("optOrs").hidden = v !== "ors";
+  $("optValhalla").hidden = v !== "valhalla";
+  $("optKreis").hidden = v !== "kreis";
+}
+
+// ---------------------------------------------------------------------------
+// Export
+// ---------------------------------------------------------------------------
+function download(name, inhalt, typ) {
+  const blob = new Blob([inhalt], { type: typ });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+function dateiname(ext) {
+  const n = (state.area?.name || "Analyse").replace(/[^\wäöüÄÖÜß-]+/g, "_");
+  return `Hilfsfrist_${n}_${new Date().toISOString().slice(0, 10)}.${ext}`;
+}
+
+function berichtHtml(autoDruck) {
+  const r = state.results;
+  const p = r.params;
+  const verfahren = { ors: `OpenRouteService, Profil ${p.orsProfil}`, valhalla: `Valhalla (FOSSGIS), Höchstgeschwindigkeit ${p.vhTopSpeed} km/h`, kreis: `Kreismethode, ${p.kreisV} km/h, Umwegfaktor ${p.kreisUmweg}` }[p.provider];
+  const runde = (g) => g ? JSON.parse(JSON.stringify(g, (k, v) => typeof v === "number" ? Math.round(v * 1e5) / 1e5 : v)) : null;
+  const daten = {
+    area: runde(state.area.feature),
+    punkte: state.demand.punkte.map((q) => [Math.round(q.lng * 1e5) / 1e5, Math.round(q.lat * 1e5) / 1e5]),
+    codes: { tag: Array.from(r.tag.codes), nacht: Array.from(r.nacht.codes) },
+    stationen: r.plan.map((s) => ({ name: s.name, farbe: s.farbe, lat: s.lat, lng: s.lng })),
+    iso: { tag: r.tag.stationen.map((t) => ({ farbe: t.farbe, g1: runde(t.g1), g2: runde(t.g2) })), nacht: r.nacht.stationen.map((t) => ({ farbe: t.farbe, g1: runde(t.g1), g2: runde(t.g2) })) },
+  };
+  const css = document.querySelector("style").textContent;
+  const stTab = `<table><tr><th>Standort</th><th class="num">Ausrückezeit Tag / Nacht [min]</th><th class="num">Funktionen Tag / Nacht</th><th>Koordinate</th></tr>
+    ${r.plan.map((s) => `<tr><td><span class="farbe" style="background:${s.farbe}"></span> ${esc(s.name)}</td><td class="num">${fmt(s.aus.tag)} / ${fmt(s.aus.nacht)}</td><td class="num">${s.fkt.tag} / ${s.fkt.nacht}</td><td>${s.lat.toFixed(5)}, ${s.lng.toFixed(5)}</td></tr>`).join("")}</table>`;
+  const block = (sz, titel) => `
+    <section class="seite">
+      <h2>Szenario ${titel}</h2>
+      <div class="kartebox" id="karte_${sz}"></div>
+      ${kpiHtml(r[sz], p)}
+      <h3>Standorte</h3>${stationTabelle(r[sz])}
+      ${r[sz].orte.length ? `<h3>Ortsteile</h3>${orteTabelle(r[sz], p)}` : ""}
+    </section>`;
+  return `<!DOCTYPE html><html lang="de"><head><meta charset="utf-8"><title>${esc($("berichtTitel").value)}</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"><\/script>
+<style>${css}
+  body { max-width: 1000px; margin: 0 auto; padding: 24px; height:auto; overflow:auto; }
+  h1 { color: var(--rot); margin-bottom: 4px; } h2 { border-bottom: 2px solid var(--rot); padding-bottom: 4px; margin-top: 28px; }
+  .kartebox { height: 520px; border: 1px solid var(--rand); margin: 10px 0; }
+  .kpi { grid-template-columns: repeat(4, 1fr); }
+  .druck { position: fixed; top: 12px; right: 12px; }
+  @media print { .druck { display:none; } body { padding:0; max-width:none; } .seite { page-break-before: always; } .kartebox { height: 480px; }
+    * { -webkit-print-color-adjust: exact; print-color-adjust: exact; } }
+  @page { size: A4; margin: 14mm; }
+</style></head><body>
+<button class="druck prim" onclick="window.print()">Drucken / PDF</button>
+<h1>${esc($("berichtTitel").value)}</h1>
+<div class="hint">Untersuchungsgebiet: <b>${esc(state.area.name)}</b> · Erstellt am ${new Date().toLocaleString("de-DE")} · ${r.n.toLocaleString("de-DE")} Bezugspunkte (${esc(r.quelle)})</div>
+<h2>Zusammenfassung</h2>
+<table><tr><th>Kennzahl</th><th class="num">Tag</th><th class="num">Nacht</th></tr>
+  <tr><td>Stufe 1: ${p.f1} Funktionen in ${fmt(p.e1)} min</td><td class="num ${bewertungKlasse(r.tag.eg.s1, p)}">${pct(r.tag.eg.s1)}</td><td class="num ${bewertungKlasse(r.nacht.eg.s1, p)}">${pct(r.nacht.eg.s1)}</td></tr>
+  <tr><td>Stufe 2: ${p.f2} Funktionen in ${fmt(p.e2)} min</td><td class="num ${bewertungKlasse(r.tag.eg.s2, p)}">${pct(r.tag.eg.s2)}</td><td class="num ${bewertungKlasse(r.nacht.eg.s2, p)}">${pct(r.nacht.eg.s2)}</td></tr>
+  <tr><td><b>Erreichungsgrad gesamt</b></td><td class="num ${bewertungKlasse(r.tag.eg.alle, p)}"><b>${pct(r.tag.eg.alle)}</b></td><td class="num ${bewertungKlasse(r.nacht.eg.alle, p)}"><b>${pct(r.nacht.eg.alle)}</b></td></tr>
+  <tr><td>Erstes Fahrzeug in ${fmt(p.e1)} min (nur Zeit)</td><td class="num">${pct(r.tag.eg.zeit)}</td><td class="num">${pct(r.nacht.eg.zeit)}</td></tr>
+  <tr><td>Flächenanteil innerhalb Stufe-1-Isochronen</td><td class="num">${pct(r.tag.flaeche)}</td><td class="num">${pct(r.nacht.flaeche)}</td></tr>
+</table>
+<div class="hint">Bewertung: grün ≥ ${fmt(p.ziel, 0)} % (Ziel), orange ≥ ${fmt(p.kritisch, 0)} %, rot darunter.</div>
+<h2>Planungsgrundlagen</h2>
+<table>
+  <tr><td>Vorgabe</td><td>${esc($("preset").selectedOptions[0].textContent)}</td></tr>
+  <tr><td>Stufe 1</td><td>${p.f1} Funktionen innerhalb ${fmt(p.e1)} min nach Alarmierung</td></tr>
+  <tr><td>Stufe 2</td><td>${p.f2} Funktionen (kumuliert) innerhalb ${fmt(p.e2)} min nach Alarmierung</td></tr>
+  <tr><td>Hilfsfrist ab Notrufabfrage</td><td>${fmt(p.dispo)} min Dispositionszeit + Eintreffzeit = ${fmt(p.dispo + p.e1)} / ${fmt(p.dispo + p.e2)} min</td></tr>
+  <tr><td>Zeitmodell</td><td>Fahrzeit je Standort = Eintreffzeit − Ausrückezeit (Tag / Nacht getrennt)</td></tr>
+  <tr><td>Isochronen</td><td>${esc(verfahren)}; Fahrzeitfaktor ${fmt(p.faktor, 2)}</td></tr>
+  <tr><td>Bezugspunkte</td><td>Gebäude aus OpenStreetMap (Mittelpunkte)${$("nebengebaeude").checked ? ", ohne Nebengebäude" : ""}</td></tr>
+  <tr><td>Erreichungsgrad</td><td>Anteil der Gebäude, an denen die Summe der Funktionen aller Standorte, deren Isochrone das Gebäude enthält, die Sollstärke erreicht</td></tr>
+</table>
+<h3>Standorte</h3>${stTab}
+<p class="hint">Quellen: MI Niedersachsen, Hinweise zur Durchführung der Brandschutzbedarfsplanung in Niedersachsen (2010); AGBF-Bund, Qualitätskriterien für die Bedarfsplanung von Feuerwehren in Städten (Fortschreibung 2015); Begriffe angelehnt an DIN 14011. Kartendaten © OpenStreetMap-Mitwirkende. Der räumliche Erreichungsgrad ist eine Planungsabschätzung und ersetzt nicht die Auswertung realer Einsatzdaten.</p>
+${block("tag", "Tag")}
+${block("nacht", "Nacht")}
+<script>
+const D = ${JSON.stringify(daten)};
+const farbe = ${STATUS.farbe.toString().replace(/^farbe/, "function")};
+let offen = 0;
+function karte(sz) {
+  const m = L.map("karte_" + sz, { preferCanvas: true, zoomSnap: 0.25 });
+  const t = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "© OpenStreetMap-Mitwirkende" }).addTo(m);
+  offen++; t.once("load", () => { offen--; fertig(); });
+  const gb = L.geoJSON(D.area, { style: { color: "#222", weight: 2.5, dashArray: "6 4", fill: false } }).addTo(m);
+  D.iso[sz].forEach((i) => {
+    if (i.g2) L.geoJSON(i.g2, { style: { color: i.farbe, weight: 1.5, dashArray: "5 5", fillOpacity: 0.04 } }).addTo(m);
+    if (i.g1) L.geoJSON(i.g1, { style: { color: i.farbe, weight: 2, fillOpacity: 0.12 } }).addTo(m);
+  });
+  const r = L.canvas();
+  D.punkte.forEach((p, i) => L.circleMarker([p[1], p[0]], { renderer: r, radius: 2, stroke: false, fillColor: farbe(D.codes[sz][i]), fillOpacity: 0.9 }).addTo(m));
+  D.stationen.forEach((s) => L.marker([s.lat, s.lng], { icon: L.divIcon({ className: "", html: '<div class="fw-icon" style="padding:0 5px;border-left:6px solid ' + s.farbe + '">🚒 ' + s.name.replace(/[<>&]/g, "") + '</div>', iconSize: null, iconAnchor: [12, 12] }) }).addTo(m));
+  m.fitBounds(gb.getBounds(), { padding: [10, 10] });
+}
+let gedruckt = false;
+function fertig() { if (${autoDruck ? "true" : "false"} && offen === 0 && !gedruckt) { gedruckt = true; setTimeout(() => window.print(), 600); } }
+karte("tag"); karte("nacht");
+${autoDruck ? 'setTimeout(() => { if (!gedruckt) { gedruckt = true; window.print(); } }, 8000);' : ""}
+<\/script>
+</body></html>`;
+}
+
+function exportHtml() {
+  if (!state.results) { setStatus("Bitte zuerst berechnen."); return; }
+  download(dateiname("html"), berichtHtml(false), "text/html;charset=utf-8");
+  setStatus("HTML-Bericht heruntergeladen.");
+}
+function exportPdf() {
+  if (!state.results) { setStatus("Bitte zuerst berechnen."); return; }
+  const url = URL.createObjectURL(new Blob([berichtHtml(true)], { type: "text/html;charset=utf-8" }));
+  const w = window.open(url, "_blank");
+  if (!w) setStatus("Pop-up wurde blockiert. Bitte Pop-ups für diese Seite erlauben oder den HTML-Bericht drucken.");
+  else setStatus("Bericht geöffnet. Im Druckdialog „Als PDF speichern“ wählen.");
+}
+
+function szenarioSpeichern() {
+  const daten = {
+    format: "hilfsfrist-tool/1", erstellt: new Date().toISOString(),
+    params: getParams(), nebengebaeude: $("nebengebaeude").checked, ausschluss: $("ausschlussListe").value,
+    titel: $("berichtTitel").value, area: state.area,
+    stations: state.stations.map(({ id, name, lat, lng, aktiv, aus, fkt, farbe }) => ({ id, name, lat, lng, aktiv, aus, fkt, farbe })),
+  };
+  download(dateiname("json"), JSON.stringify(daten, null, 1), "application/json");
+}
+function szenarioLaden(text) {
+  const d = JSON.parse(text);
+  if (d.format !== "hilfsfrist-tool/1") throw new Error("Unbekanntes Dateiformat.");
+  setParams(d.params || {});
+  if (d.nebengebaeude != null) $("nebengebaeude").checked = d.nebengebaeude;
+  if (d.ausschluss) $("ausschlussListe").value = d.ausschluss;
+  if (d.titel) $("berichtTitel").value = d.titel;
+  state.stations = (d.stations || []).map((s) => ({ ...s }));
+  state.nextId = Math.max(0, ...state.stations.map((s) => s.id)) + 1;
+  setArea(d.area?.name ?? null, d.area?.feature ?? null);
+  renderStations();
+  if (!d.area && state.stations.length) map.fitBounds(L.latLngBounds(state.stations.map((s) => [s.lat, s.lng])).pad(0.5));
+  setStatus("Szenario geladen. Bitte berechnen.");
+}
+
+// ---------------------------------------------------------------------------
+// Ereignisse
+// ---------------------------------------------------------------------------
+$("preset").onchange = () => applyPreset($("preset").value);
+["e1","f1","e2","f2","ziel","kritisch","dispo"].forEach((k) => $(k).addEventListener("input", () => { $("preset").value = "frei"; presetHinweis(); invalidate(); }));
+["provider","orsProfil","vhTopSpeed","kreisV","kreisUmweg","faktor","nebengebaeude","ausschlussListe"].forEach((k) => $(k).addEventListener("change", () => {
+  if (k === "nebengebaeude" || k === "ausschlussListe") state.demand = null;
+  providerUI(); invalidate();
+}));
+$("orsKey").addEventListener("change", () => { if ($("orsKeyMerken").checked) localStorage.setItem("hf_orsKey", $("orsKey").value.trim()); });
+$("orsKeyMerken").addEventListener("change", () => {
+  if ($("orsKeyMerken").checked) localStorage.setItem("hf_orsKey", $("orsKey").value.trim()); else localStorage.removeItem("hf_orsKey");
+});
+$("btnGebietSuche").onclick = gebietSuchen;
+$("gebietSuche").addEventListener("keydown", (e) => { if (e.key === "Enter") gebietSuchen(); });
+$("btnAdresse").onclick = adresseSuchen;
+$("adresseSuche").addEventListener("keydown", (e) => { if (e.key === "Enter") adresseSuchen(); });
+$("btnAusschnitt").onclick = () => setArea("Kartenausschnitt", boundsFeature(), false);
+$("btnGeojson").onclick = () => $("fileGeojson").click();
+$("fileGeojson").onchange = async (e) => {
+  const f = e.target.files[0]; if (!f) return;
+  try { setArea(f.name.replace(/\.(geo)?json$/i, ""), featureFromGeoJSON(JSON.parse(await f.text()))); setStatus("Gebiet aus Datei geladen."); }
+  catch (err) { setStatus("GeoJSON konnte nicht gelesen werden: " + err.message); }
+  e.target.value = "";
+};
+$("btnSetzen").onclick = () => toggleSetzen();
+map.on("click", (e) => {
+  if (!setzModus) return;
+  const s = addStation(e.latlng.lat, e.latlng.lng);
+  toggleSetzen(false);
+  setStatus(`„${s.name}“ angelegt. Name, Ausrückezeit und Funktionen links anpassen.`);
+});
+$("btnBerechnen").onclick = berechnen;
+$("szTag").onclick = () => setSzenario("tag");
+$("szNacht").onclick = () => setSzenario("nacht");
+$("btnHtml").onclick = exportHtml;
+$("btnPdf").onclick = exportPdf;
+$("btnSzenSave").onclick = szenarioSpeichern;
+$("btnSzenLoad").onclick = () => $("fileSzen").click();
+$("fileSzen").onchange = async (e) => {
+  const f = e.target.files[0]; if (!f) return;
+  try { szenarioLaden(await f.text()); } catch (err) { setStatus("Szenario konnte nicht geladen werden: " + err.message); }
+  e.target.value = "";
+};
+
+// Start
+$("preset").value = "nds";
+applyPreset("nds");
+$("defAusTag").value = 5; $("defAusNacht").value = 4;
+$("defFktTag").value = 6; $("defFktNacht").value = 12;
+$("provider").value = "valhalla";
+const gemerkt = localStorage.getItem("hf_orsKey");
+if (gemerkt) { $("orsKey").value = gemerkt; $("orsKeyMerken").checked = true; }
+providerUI();
+renderStations();
+// Für Tests und spätere Erweiterungen (z. B. CSV-Einsatzdaten)
+window.HF = { state, addStation, setArea, setDemandPoints, berechnen, setSzenario, berichtHtml, szenarioLaden, preparePoly, inPoly };
+</script>
+</body>
+</html>
