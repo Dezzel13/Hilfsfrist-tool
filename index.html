@@ -174,7 +174,8 @@
     <div class="sec">
       <label for="provider">Verfahren</label>
       <select id="provider">
-        <option value="valhalla" selected>Valhalla / FOSSGIS (Straßennetz, ohne Key)</option>
+        <option value="valhalla" selected>OSM-Geschwindigkeiten: Valhalla / FOSSGIS (ohne Key)</option>
+        <option value="mi">MI-Geschwindigkeiten: 40 km/h innerorts, 60 km/h außerorts (eigenes Routing)</option>
         <option value="ors">OpenRouteService (Straßennetz, API-Key)</option>
         <option value="kreis">Kreismethode (Luftlinie, offline)</option>
       </select>
@@ -191,9 +192,19 @@
       <div id="optValhalla">
         <label for="vhTopSpeed">Höchstgeschwindigkeit Einsatzfahrzeug [km/h]</label>
         <input type="number" id="vhTopSpeed" value="60" min="10" max="250">
+        <div class="hint">Geschwindigkeiten je Straße aus OpenStreetMap (Tempolimit und Straßentyp), begrenzt auf die Höchstgeschwindigkeit.</div>
+      </div>
+      <div id="optMi" hidden>
+        <div class="row">
+          <div><label for="miInnen">innerorts [km/h]</label><input type="number" id="miInnen" value="40" min="5" max="130"></div>
+          <div><label for="miAussen">außerorts [km/h]</label><input type="number" id="miAussen" value="60" min="5" max="130"></div>
+          <div><label for="miFeld">Feldwege [km/h]</label><input type="number" id="miFeld" value="30" min="5" max="130"></div>
+        </div>
+        <div class="hint">Feste Geschwindigkeiten nach den MI-Hinweisen Niedersachsen (2010). Innerorts gilt eine Straße, wenn OSM sie als „DE:urban“ kennzeichnet oder sie in einer Wohn-, Gewerbe- oder Industriefläche liegt. Der Wert für Feldwege ist eine eigene Annahme. Das Straßennetz wird einmal aus OSM geladen, die Berechnung läuft im Browser.</div>
+      </div>
+      <div id="optWege">
         <label><input type="checkbox" id="vhTracks" checked> Wirtschafts- und Feldwege nutzen (highway=track)</label>
         <label><input type="checkbox" id="vhAccess" checked> Zufahrtsbeschränkungen ignorieren, z. B. „Landwirtschaftlicher Verkehr frei“ (Sonderrechte § 35 StVO)</label>
-        <div class="hint">Die MI-Hinweise setzen 40 km/h innerorts und 60 km/h außerorts an. Valhalla begrenzt hier die Höchstgeschwindigkeit, innerorts gelten die Straßenwerte des Netzes.</div>
       </div>
       <div id="optKreis" hidden>
         <div class="row">
@@ -422,6 +433,7 @@ function getParams() {
     e1: num("e1"), f1: num("f1"), e2: num("e2"), f2: num("f2"),
     ziel: num("ziel"), kritisch: num("kritisch"), dispo: num("dispo"),
     provider: $("provider").value, orsProfil: $("orsProfil").value,
+    miInnen: num("miInnen") || 40, miAussen: num("miAussen") || 60, miFeld: num("miFeld") || 30,
     vhTopSpeed: num("vhTopSpeed"), vhTracks: $("vhTracks").checked, vhAccess: $("vhAccess").checked, kreisV: num("kreisV"), kreisUmweg: num("kreisUmweg"),
     faktor: num("faktor") || 1,
     preset: $("preset").value,
@@ -431,7 +443,7 @@ function getParams() {
 }
 
 function setParams(p) {
-  for (const k of ["e1","f1","e2","f2","ziel","kritisch","dispo","vhTopSpeed","kreisV","kreisUmweg","faktor","defAusTag","defAusNacht","defFktTag","defFktNacht"]) {
+  for (const k of ["e1","f1","e2","f2","ziel","kritisch","dispo","miInnen","miAussen","miFeld","vhTopSpeed","kreisV","kreisUmweg","faktor","defAusTag","defAusNacht","defFktTag","defFktNacht"]) {
     if (p[k] != null && $(k)) $(k).value = p[k];
   }
   if (p.vhTracks != null) $("vhTracks").checked = p.vhTracks;
@@ -691,11 +703,187 @@ async function adresseSuchen() {
 // Isochronen
 // ---------------------------------------------------------------------------
 function cacheKey(p, s, minuten) {
-  const pv = p.provider === "ors" ? `ors|${p.orsProfil}` : p.provider === "valhalla" ? `vh|${p.vhTopSpeed}|${p.vhTracks ? 1 : 0}|${p.vhAccess ? 1 : 0}` : `kr|${p.kreisV}|${p.kreisUmweg}`;
+  const pv = p.provider === "mi" ? `mi|${p.miInnen}|${p.miAussen}|${p.miFeld}|${p.vhTracks ? 1 : 0}|${p.vhAccess ? 1 : 0}|${netzBbox().join(",")}` : p.provider === "ors" ? `ors|${p.orsProfil}` : p.provider === "valhalla" ? `vh|${p.vhTopSpeed}|${p.vhTracks ? 1 : 0}|${p.vhAccess ? 1 : 0}` : `kr|${p.kreisV}|${p.kreisUmweg}`;
   return `${pv}|${s.lat.toFixed(6)},${s.lng.toFixed(6)}|${minuten.toFixed(3)}`;
 }
 
 // Liefert Map: Minuten (angefragt) -> GeoJSON-Geometrie
+// ---------------------------------------------------------------------------
+// Eigenes Routing im Browser mit festen Geschwindigkeiten (MI Niedersachsen: 40 innerorts / 60 außerorts)
+// Straßennetz aus OpenStreetMap (Overpass), Dijkstra je Standort, Isochronen über ein Zeitraster (turf.isobands).
+// ---------------------------------------------------------------------------
+const MI_ZUWEG_MS = 10 / 3.6;   // Anbindung Straße -> Gebäude/Fläche: 10 km/h
+const MI_RADIUS = 200;          // max. Abstand einer Fläche von der nächsten Straße [m]
+const MI_ZELLE = 100;           // Rasterweite für die Isochronen [m]
+
+function netzBbox() {
+  const pts = [];
+  if (state.area) { const b = turf.bbox(state.area.feature); pts.push([b[0], b[1]], [b[2], b[3]]); }
+  state.stations.filter((s) => s.aktiv).forEach((s) => pts.push([s.lng, s.lat]));
+  const lng = pts.map((x) => x[0]), lat = pts.map((x) => x[1]);
+  const pad = 0.035; // ca. 3–4 km
+  return [Math.min(...lng) - pad * 1.6, Math.min(...lat) - pad, Math.max(...lng) + pad * 1.6, Math.max(...lat) + pad].map((v) => +v.toFixed(3));
+}
+
+async function ladeNetz(p) {
+  const bb = netzBbox();
+  const key = `${bb.join(",")}|${p.vhTracks ? 1 : 0}|${p.vhAccess ? 1 : 0}|${p.miInnen}|${p.miAussen}|${p.miFeld}`;
+  if (state.netz?.key === key) return state.netz;
+  const flaeche = turf.area(turf.bboxPolygon(bb)) / 1e6;
+  if (flaeche > 3000) throw new Error(`Gebiet für das eigene Routing zu groß (${fmt(flaeche, 0)} km²).`);
+  const b = `${bb[1]},${bb[0]},${bb[3]},${bb[2]}`;
+  setStatus("Lade Straßennetz aus OpenStreetMap … (einmalig, ca. 10–40 s)", true);
+  const q = `[out:json][timeout:180];
+way["highway"~"^(motorway|motorway_link|trunk|trunk_link|primary|primary_link|secondary|secondary_link|tertiary|tertiary_link|unclassified|residential|living_street|service|road|track)$"](${b})->.w;
+.w out body qt;
+node(w.w);out skel qt;
+way["landuse"~"^(residential|commercial|industrial|retail)$"](${b});out geom qt;`;
+  const data = await overpass(q);
+  setStatus("Baue Straßennetz auf …", true);
+  await sleep(10);
+  const idx = new Map(), lat = [], lng = [];
+  const siedl = [];
+  for (const el of data.elements) {
+    if (el.type === "node") { idx.set(el.id, lat.length); lat.push(el.lat); lng.push(el.lon); }
+    else if (el.type === "way" && el.tags?.landuse && Array.isArray(el.geometry)) {
+      const ring = el.geometry.map((g) => [g.lon, g.lat]);
+      if (ring.length >= 4) siedl.push(preparePoly({ type: "Polygon", coordinates: [ring] }));
+    }
+  }
+  const SPERRE = /^(no|private|agricultural|forestry|agricultural;forestry|forestry;agricultural|permit|customers)$/;
+  const cosLat = Math.cos(((bb[1] + bb[3]) / 2) * Math.PI / 180);
+  const dist = (i, j) => { const dx = (lng[j] - lng[i]) * cosLat * 111320, dy = (lat[j] - lat[i]) * 111320; return Math.sqrt(dx * dx + dy * dy); };
+  const from = [], to = [], sec = [], len = [];
+  let nWege = 0;
+  for (const el of data.elements) {
+    if (el.type !== "way" || !el.tags?.highway || !el.nodes) continue;
+    const t = el.tags;
+    if (t.highway === "track" && !p.vhTracks) continue;
+    if (!p.vhAccess) {
+      const v = t.motorcar ?? t.motor_vehicle ?? t.vehicle ?? t.access;
+      if (v && SPERRE.test(v)) continue;
+    }
+    nWege++;
+    const typ = [t["maxspeed:type"], t["source:maxspeed"], t["zone:maxspeed"], t["zone:traffic"]].find((x) => x && /DE:(urban|rural)/.test(x));
+    const ow = t.oneway === "yes" || t.oneway === "true" || t.oneway === "1" || t.junction === "roundabout" ? 1 : t.oneway === "-1" ? -1 : 0;
+    for (let k = 1; k < el.nodes.length; k++) {
+      const i = idx.get(el.nodes[k - 1]), j = idx.get(el.nodes[k]);
+      if (i == null || j == null) continue;
+      const d = dist(i, j);
+      let v;
+      if (t.highway === "track") v = p.miFeld;
+      else {
+        let urban;
+        if (typ) urban = /urban/.test(typ);
+        else {
+          const mx = (lng[i] + lng[j]) / 2, my = (lat[i] + lat[j]) / 2;
+          urban = false;
+          for (const sp of siedl) if (inPoly(mx, my, sp)) { urban = true; break; }
+        }
+        v = urban ? p.miInnen : p.miAussen;
+      }
+      const s = d / (v / 3.6);
+      if (ow >= 0) { from.push(i); to.push(j); sec.push(s); len.push(d); }
+      if (ow <= 0) { from.push(j); to.push(i); sec.push(s); len.push(d); }
+    }
+  }
+  // CSR-Adjazenz
+  const n = lat.length, m = from.length;
+  const start = new Int32Array(n + 1);
+  for (let e = 0; e < m; e++) start[from[e] + 1]++;
+  for (let i = 0; i < n; i++) start[i + 1] += start[i];
+  const pos = start.slice(0, n), ziel = new Int32Array(m), w = new Float32Array(m), l = new Float32Array(m);
+  for (let e = 0; e < m; e++) { const q2 = pos[from[e]]++; ziel[q2] = to[e]; w[q2] = sec[e]; l[q2] = len[e]; }
+  const hatKante = new Uint8Array(n);
+  for (let e = 0; e < m; e++) { hatKante[from[e]] = 1; hatKante[to[e]] = 1; }
+  state.netz = { key, lat: Float64Array.from(lat), lng: Float64Array.from(lng), start, ziel, w, l, hatKante, cosLat, nWege };
+  if (!m) throw new Error("Im Gebiet wurde kein befahrbares Straßennetz gefunden.");
+  return state.netz;
+}
+
+function dijkstra(N, quelle, startZeit, tMax) {
+  const n = N.lat.length;
+  const D = new Float64Array(n).fill(Infinity);
+  const heapK = [], heapV = [];
+  const push = (k, v) => { heapK.push(k); heapV.push(v); let i = heapK.length - 1; while (i > 0) { const pa = (i - 1) >> 1; if (heapK[pa] <= heapK[i]) break; [heapK[pa], heapK[i]] = [heapK[i], heapK[pa]]; [heapV[pa], heapV[i]] = [heapV[i], heapV[pa]]; i = pa; } };
+  const pop = () => {
+    const k = heapK[0], v = heapV[0];
+    const lk = heapK.pop(), lv = heapV.pop();
+    if (heapK.length) {
+      heapK[0] = lk; heapV[0] = lv; let i = 0;
+      for (;;) { const a = 2 * i + 1, b = a + 1; let s = i; if (a < heapK.length && heapK[a] < heapK[s]) s = a; if (b < heapK.length && heapK[b] < heapK[s]) s = b; if (s === i) break; [heapK[s], heapK[i]] = [heapK[i], heapK[s]]; [heapV[s], heapV[i]] = [heapV[i], heapV[s]]; i = s; }
+    }
+    return [k, v];
+  };
+  D[quelle] = startZeit; push(startZeit, quelle);
+  while (heapK.length) {
+    const [k, u] = pop();
+    if (k > D[u] || k > tMax) continue;
+    for (let e = N.start[u]; e < N.start[u + 1]; e++) {
+      const v = N.ziel[e], nk = k + N.w[e];
+      if (nk < D[v]) { D[v] = nk; push(nk, v); }
+    }
+  }
+  return D;
+}
+
+function miIsochronen(N, s, minutenListe) {
+  const tMax = Math.max(...minutenListe) * 60;
+  // nächster Knoten am Feuerwehrhaus
+  let best = -1, bd = Infinity;
+  for (let i = 0; i < N.lat.length; i++) {
+    if (!N.hatKante[i]) continue;
+    const dx = (N.lng[i] - s.lng) * N.cosLat * 111320, dy = (N.lat[i] - s.lat) * 111320, d = dx * dx + dy * dy;
+    if (d < bd) { bd = d; best = i; }
+  }
+  if (best < 0) return minutenListe.map(() => null);
+  const D = dijkstra(N, best, Math.sqrt(bd) / MI_ZUWEG_MS, tMax);
+  // Zeitraster: Stützpunkte alle 40 m entlang jeder erreichten Kante
+  const mLat = 111320, mLng = 111320 * N.cosLat;
+  const dLat = MI_ZELLE / mLat, dLng = MI_ZELLE / mLng;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (let i = 0; i < D.length; i++) if (D[i] <= tMax) { if (N.lng[i] < x0) x0 = N.lng[i]; if (N.lng[i] > x1) x1 = N.lng[i]; if (N.lat[i] < y0) y0 = N.lat[i]; if (N.lat[i] > y1) y1 = N.lat[i]; }
+  if (!isFinite(x0)) return minutenListe.map(() => null);
+  const padLng = 2.5 * MI_RADIUS / mLng, padLat = 2.5 * MI_RADIUS / mLat;
+  x0 -= padLng; x1 += padLng; y0 -= padLat; y1 += padLat;
+  const cols = Math.ceil((x1 - x0) / dLng) + 1, rows = Math.ceil((y1 - y0) / dLat) + 1;
+  const G = new Float32Array(cols * rows).fill(1e7);
+  const rz = Math.ceil(MI_RADIUS / MI_ZELLE);
+  const splat = (lng, lat, t) => {
+    const cx = (lng - x0) / dLng, cy = (lat - y0) / dLat;
+    const ci = Math.round(cx), cj = Math.round(cy);
+    for (let j = Math.max(0, cj - rz); j <= Math.min(rows - 1, cj + rz); j++) for (let i = Math.max(0, ci - rz); i <= Math.min(cols - 1, ci + rz); i++) {
+      const dx = (i - cx) * MI_ZELLE, dy = (j - cy) * MI_ZELLE, d = Math.sqrt(dx * dx + dy * dy);
+      if (d > MI_RADIUS) continue;
+      const tt = t + d / MI_ZUWEG_MS, k = j * cols + i;
+      if (tt < G[k]) G[k] = tt;
+    }
+  };
+  for (let u = 0; u < D.length; u++) {
+    const tu = D[u];
+    if (!(tu <= tMax)) continue;
+    for (let e = N.start[u]; e < N.start[u + 1]; e++) {
+      const v = N.ziel[e], te = N.w[e], schritte = Math.max(1, Math.ceil(N.l[e] / 40));
+      for (let q = 0; q <= schritte; q++) {
+        const f = q / schritte, t = tu + f * te;
+        if (t > tMax) break;
+        splat(N.lng[u] + f * (N.lng[v] - N.lng[u]), N.lat[u] + f * (N.lat[v] - N.lat[u]), t);
+      }
+    }
+  }
+  // Konturen
+  const feats = [];
+  for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) feats.push({ type: "Feature", properties: { t: G[j * cols + i] }, geometry: { type: "Point", coordinates: [x0 + i * dLng, y0 + j * dLat] } });
+  const grenzen = [...new Set(minutenListe.map((m) => Math.round(m * 60)))].sort((a, b) => a - b);
+  const baender = turf.isobands({ type: "FeatureCollection", features: feats }, [-1, ...grenzen], { zProperty: "t" });
+  const teile = baender.features.map((f) => (f.geometry.type === "Polygon" ? [f.geometry.coordinates] : f.geometry.coordinates));
+  return minutenListe.map((m) => {
+    const k = grenzen.indexOf(Math.round(m * 60));
+    const coords = teile.slice(0, k + 1).flat().filter((poly) => poly.length && poly[0].length >= 4);
+    return coords.length ? { type: "MultiPolygon", coordinates: coords } : null;
+  });
+}
+
 async function isochronen(p, s, minutenListe) {
   const out = new Map();
   const fehlend = [];
@@ -706,7 +894,12 @@ async function isochronen(p, s, minutenListe) {
   if (!fehlend.length) return out;
   fehlend.sort((a, b) => a - b);
   let geoms;
-  if (p.provider === "kreis") {
+  if (p.provider === "mi") {
+    const N = await ladeNetz(p);
+    setStatus(`Berechne Isochronen (eigenes Routing): ${s.name} …`, true);
+    await sleep(10);
+    geoms = miIsochronen(N, s, fehlend);
+  } else if (p.provider === "kreis") {
     geoms = fehlend.map((m) => turf.circle([s.lng, s.lat], (p.kreisV * m / 60) / p.kreisUmweg, { steps: 96, units: "kilometers" }).geometry);
   } else if (p.provider === "ors") {
     const key = $("orsKey").value.trim();
@@ -1365,6 +1558,8 @@ function providerUI() {
   const v = $("provider").value;
   $("optOrs").hidden = v !== "ors";
   $("optValhalla").hidden = v !== "valhalla";
+  $("optMi").hidden = v !== "mi";
+  $("optWege").hidden = v !== "valhalla" && v !== "mi";
   $("optKreis").hidden = v !== "kreis";
 }
 
@@ -1387,7 +1582,7 @@ function dateiname(ext) {
 function berichtHtml(autoDruck) {
   const r = state.results;
   const p = r.params;
-  const verfahren = { ors: `OpenRouteService, Profil ${p.orsProfil}`, valhalla: `Valhalla (FOSSGIS), Höchstgeschwindigkeit ${p.vhTopSpeed} km/h${p.vhTracks ? ", inkl. Wirtschaftswege" : ""}${p.vhAccess ? ", Zufahrtsbeschränkungen ignoriert" : ""}`, kreis: `Kreismethode, ${p.kreisV} km/h, Umwegfaktor ${p.kreisUmweg}` }[p.provider];
+  const verfahren = { ors: `OpenRouteService, Profil ${p.orsProfil}`, valhalla: `Valhalla (FOSSGIS), Höchstgeschwindigkeit ${p.vhTopSpeed} km/h${p.vhTracks ? ", inkl. Wirtschaftswege" : ""}${p.vhAccess ? ", Zufahrtsbeschränkungen ignoriert" : ""}`, kreis: `Kreismethode, ${p.kreisV} km/h, Umwegfaktor ${p.kreisUmweg}`, mi: `Eigenes Routing auf OSM-Straßennetz mit MI-Geschwindigkeiten: ${p.miInnen} km/h innerorts, ${p.miAussen} km/h außerorts, ${p.miFeld} km/h Feldwege${p.vhTracks ? "" : " (ohne Feldwege)"}${p.vhAccess ? ", Zufahrtsbeschränkungen ignoriert" : ""}` }[p.provider];
   const mitPunkte = r.mitGeb && $("gebaeudeAnzeigen").checked;
   const modus = $("darstellung").value;
   const ampel = modus.startsWith("ampel");
@@ -1553,7 +1748,7 @@ function szenarioLaden(text) {
 // ---------------------------------------------------------------------------
 $("preset").onchange = () => applyPreset($("preset").value);
 ["e1","f1","e2","f2","ziel","kritisch","dispo"].forEach((k) => $(k).addEventListener("input", () => { $("preset").value = "frei"; presetHinweis(); invalidate(); }));
-["provider","orsProfil","vhTopSpeed","vhTracks","vhAccess","kreisV","kreisUmweg","faktor","nebengebaeude","ausschlussListe"].forEach((k) => $(k).addEventListener("change", () => {
+["provider","orsProfil","vhTopSpeed","vhTracks","vhAccess","miInnen","miAussen","miFeld","kreisV","kreisUmweg","faktor","nebengebaeude","ausschlussListe"].forEach((k) => $(k).addEventListener("change", () => {
   if (k === "nebengebaeude" || k === "ausschlussListe") state.demand = null;
   providerUI(); invalidate();
 }));

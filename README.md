@@ -7,7 +7,7 @@ Webbasiertes Werkzeug für die Feuerwehrbedarfsplanung: Feuerwehrhäuser auf der
 ## Funktionen
 - Untersuchungsgebiet aus OpenStreetMap (z. B. Samtgemeinde), als GeoJSON oder als Kartenausschnitt
 - Standorte mit Ausrückezeit und verfügbaren Funktionen je Tag/Nacht
-- Isochronen über Valhalla/FOSSGIS (Standard, ohne Key), OpenRouteService (API-Key) oder Kreismethode
+- Isochronen über Valhalla/FOSSGIS mit OSM-Geschwindigkeiten (Standard, ohne Key), eigenes Routing mit MI-Geschwindigkeiten (40/60 km/h), OpenRouteService (API-Key) oder Kreismethode
 - Erreichungsgrad über OSM-Gebäude: Stufe 1, Stufe 2, gesamt, je Standort und je Ortsteil
 - Rot nur auf Siedlungsflächen (OSM-landuse) und als Punkt für nicht erreichte Einzelgebäude, alternativ im ganzen Gebiet
 - Schutzziel-Bewertung (Standard): grün = Stufe 1 und 2 inkl. Funktionsstärke erfüllt, gelb = nur Stufe 1, orange = Stufe 1 verfehlt, rot = keine Kräfte in 13 min; daneben Ampel nur nach Zeit; alternativ Isochronen als farbige Zeitstufen (z. B. 4/6/8/10/13/15 min), wahlweise als Eintreffzeit ab Alarmierung oder reine Fahrzeit; Tippen in die Karte zeigt, welcher Standort wann ankommt
