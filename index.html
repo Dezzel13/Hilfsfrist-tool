@@ -224,8 +224,8 @@
       <div class="row" style="margin-top:8px">
         <div><label for="darstellung">Darstellung auf der Karte</label>
           <select id="darstellung">
-            <option value="ampel" selected>Ampel Zeit: Stufe 1 / Stufe 2 / nicht erreicht</option>
-            <option value="ampelStaerke">Ampel Funktionsstärke: Zeit und Stärke erfüllt</option>
+            <option value="ampelStaerke" selected>Schutzziel: Zeit und Funktionsstärke (empfohlen)</option>
+            <option value="ampel">Nur Eintreffzeit: Stufe 1 / Stufe 2 / nicht erreicht</option>
             <option value="baender">Isochronen als feine Zeitstufen</option>
             <option value="stufen">Stufe 1 / 2 je Standort</option>
           </select></div>
@@ -297,19 +297,20 @@ const PRESETS = {
           hinweis: "AGBF-Bund: 10 Funktionen in 8 min und 16 Funktionen in 13 min nach Alarmierung, Erreichungsgrad mindestens 90 %." },
 };
 const FARBEN = ["#1565c0","#6a1b9a","#00838f","#ad1457","#4e342e","#2e7d32","#ef6c00","#283593","#00695c","#827717","#5d4037","#37474f"];
+// Schutzziel-Bewertung (MI Niedersachsen 2010 / AGBF):
+// Schutzziel erfüllt nur, wenn Stufe 1 (Funktionen in Eintreffzeit 1) UND Stufe 2 (kumulierte Funktionen in Eintreffzeit 2).
+const SZ = { gruen: "#1a9850", gelb: "#fee08b", orange: "#f46d43", rot: "#a50026" };
 const STATUS = {
-  // Bitmaske je Bezugspunkt: 1 = erstes Fahrzeug in Stufe-1-Zeit, 2 = Stufe 1 mit Stärke, 4 = Stufe 2 mit Stärke
-  farbe(code) {
-    if ((code & 2) && (code & 4)) return "#2e7d32";   // alles erfüllt
-    if (code & 2) return "#9ccc65";                   // Stufe 1 erfüllt, Stufe 2 nicht
-    if (code & 1) return "#f9a825";                   // rechtzeitig, aber zu wenig Funktionen
-    return "#c62828";                                 // nicht rechtzeitig
+  // Bitmaske je Bezugspunkt: 1 = Kräfte in Stufe-1-Zeit, 2 = Stufe 1 mit Stärke, 4 = Stufe 2 mit Stärke, 8 = Kräfte in Stufe-2-Zeit
+  klasse(code) {
+    if ((code & 2) && (code & 4)) return 0;   // Schutzziel erfüllt
+    if (code & 2) return 1;                   // Stufe 1 erfüllt, Stufe 2 nicht
+    if (code & 8) return 2;                   // Kräfte bis Stufe-2-Zeit da, Stufe 1 verfehlt
+    return 3;                                 // keine Kräfte bis Stufe-2-Zeit
   },
+  farbe(code) { return [SZ.gruen, SZ.gelb, SZ.orange, SZ.rot][STATUS.klasse(code)]; },
   text(code) {
-    if ((code & 2) && (code & 4)) return "Stufe 1 und 2 erfüllt";
-    if (code & 2) return "Stufe 1 erfüllt, Stufe 2 nicht";
-    if (code & 1) return "Rechtzeitig erreicht, Funktionsstärke unzureichend";
-    return "Nicht in der Eintreffzeit erreicht";
+    return ["Schutzziel erfüllt (Stufe 1 und 2)", "Stufe 1 erfüllt, Stufe 2 verfehlt", "Stufe 1 verfehlt, Kräfte erst später oder zu schwach", "Keine Kräfte innerhalb der Stufe-2-Zeit"][STATUS.klasse(code)];
   }
 };
 
@@ -373,7 +374,7 @@ szenCtl.addTo(map);
 const bewCtl = L.control({ position: "topright" });
 bewCtl.onAdd = () => {
   const d = L.DomUtil.create("div", "szen-map");
-  d.innerHTML = '<button id="bwZeit" class="aktiv" title="Nur Eintreffzeit bewerten">⏱ Zeit</button><button id="bwStaerke" title="Eintreffzeit und Funktionsstärke bewerten">👥 Stärke</button>';
+  d.innerHTML = '<button id="bwStaerke" class="aktiv" title="Schutzziel: Eintreffzeit und Funktionsstärke">✅ Schutzziel</button><button id="bwZeit" title="Nur Eintreffzeit bewerten">⏱ Nur Zeit</button>';
   L.DomEvent.disableClickPropagation(d);
   return d;
 };
@@ -1100,18 +1101,20 @@ function ampelDaten(r, sz, modus = "ampel") {
       try {
         const fk = e.stationen.map((t) => t.fkt);
         const a1 = staerkeFlaeche(g1s, fk, p.f1), a2 = staerkeFlaeche(g2s, fk, p.f2);
-        e.staerkeGeo = schnitt(a1, a2);
+        e.staerkeGeo = { s1: a1, beide: schnitt(a1, a2) };
         e.staerkeFehler = null;
-      } catch (err) { e.staerkeGeo = null; e.staerkeFehler = err.message; }
+      } catch (err) { e.staerkeGeo = { s1: null, beide: null }; e.staerkeFehler = err.message; }
     }
     return {
-      ebenen: [{ farbe: AMPEL.gelb, geoms: g2s }, { farbe: AMPEL.gruen, geoms: [e.staerkeGeo] }],
+      ebenen: [{ farbe: SZ.orange, geoms: g2s }, { farbe: SZ.gelb, geoms: [e.staerkeGeo.s1] }, { farbe: SZ.gruen, geoms: [e.staerkeGeo.beide] }],
       legende: [
-        [AMPEL.gruen, `${p.f1} Fkt. in ${fmt(p.e1)} min und ${p.f2} Fkt. in ${fmt(p.e2)} min`],
-        [AMPEL.gelb, `Kräfte rechtzeitig, aber Funktionsstärke nicht erreicht`],
-        [AMPEL.rot, `über ${fmt(p.e2)} min keine Kräfte vor Ort`],
+        [SZ.gruen, `Schutzziel erfüllt: ${p.f1} Fkt. in ${fmt(p.e1)} min und ${p.f2} Fkt. in ${fmt(p.e2)} min`],
+        [SZ.gelb, `Stufe 1 erfüllt, Stufe 2 verfehlt`],
+        [SZ.orange, `Stufe 1 verfehlt: Kräfte zu spät oder unter ${p.f1} Fkt.`],
+        [SZ.rot, `keine Kräfte innerhalb ${fmt(p.e2)} min`],
       ],
-      titel: "Zeit und Funktionsstärke",
+      titel: "Schutzziel (Zeit und Funktionsstärke)",
+      rot: SZ.rot,
       fehler: e.staerkeFehler,
     };
   }
@@ -1134,16 +1137,17 @@ function rotPunkte(r, sz) {
 }
 function zeichneEbenen(ziel, a, renderer) {
   const r = state.results;
+  const ROT = a.rot || AMPEL.rot;
   if ($("rotModus").value === "gebiet" || !r.mitGeb) {
-    L.geoJSON(state.area.feature, { renderer, interactive: false, style: { stroke: false, fillColor: AMPEL.rot, fillOpacity: 1 } }).addTo(ziel);
+    L.geoJSON(state.area.feature, { renderer, interactive: false, style: { stroke: false, fillColor: ROT, fillOpacity: 1 } }).addTo(ziel);
   } else {
-    for (const g of state.demand.siedlungen || []) L.geoJSON(g, { renderer, interactive: false, style: { stroke: true, color: AMPEL.rot, weight: 1, fillColor: AMPEL.rot, fillOpacity: 1 } }).addTo(ziel);
+    for (const g of state.demand.siedlungen || []) L.geoJSON(g, { renderer, interactive: false, style: { stroke: true, color: ROT, weight: 1, fillColor: ROT, fillOpacity: 1 } }).addTo(ziel);
   }
   for (const eb of a.ebenen) for (const g of eb.geoms) {
     if (g) L.geoJSON(g, { renderer, interactive: false, style: { stroke: true, color: eb.farbe, weight: 1, opacity: 1, fillColor: eb.farbe, fillOpacity: 1 } }).addTo(ziel);
   }
   if ($("rotModus").value !== "gebiet" && r.mitGeb) {
-    for (const ll of rotPunkte(r, state.szenario)) L.circleMarker(ll, { renderer: punktRenderer, radius: 4, color: "#fff", weight: 1, fillColor: AMPEL.rot, fillOpacity: 1, interactive: false }).addTo(lyrPunkte);
+    for (const ll of rotPunkte(r, state.szenario)) L.circleMarker(ll, { renderer: punktRenderer, radius: 4, color: "#fff", weight: 1, fillColor: ROT, fillOpacity: 1, interactive: false }).addTo(lyrPunkte);
   }
 }
 
@@ -1163,7 +1167,8 @@ function renderLegende() {
   let h = "";
   if (r && modus.startsWith("ampel")) {
     const a = ampelDaten(r, state.szenario, modus);
-    if ($("rotModus").value !== "gebiet" && r.mitGeb) a.legende[2] = [AMPEL.rot, a.legende[2][1] + " (Siedlungsflächen, Punkt = Einzelgebäude)"];
+    const li = a.legende.length - 1;
+    if ($("rotModus").value !== "gebiet" && r.mitGeb) a.legende[li] = [a.legende[li][0], a.legende[li][1] + " (Siedlungsflächen, Punkt = Einzelgebäude)"];
     h += `<b>${a.titel}</b>` + a.legende.map(([f, t]) => `<div class="z"><i style="background:${f};border-radius:2px"></i><span>${t}</span></div>`).join("");
   } else if (r && modus === "baender") {
     const titel = r.basis === "eintreff" ? "Eintreffzeit nach Alarmierung" : "Reine Fahrzeit";
@@ -1173,11 +1178,7 @@ function renderLegende() {
       <span style="display:inline-block;width:18px;border-top:2px dashed #555;margin-right:4px;vertical-align:3px"></span>Isochrone Stufe 2<br>`;
   }
   if (r && r.mitGeb && $("gebaeudeAnzeigen").checked) {
-    h += `<b>Gebäude</b><br>
-      <i style="background:#2e7d32"></i>Stufe 1 und 2 erfüllt<br>
-      <i style="background:#9ccc65"></i>nur Stufe 1 erfüllt<br>
-      <i style="background:#f9a825"></i>rechtzeitig, zu wenig Funktionen<br>
-      <i style="background:#c62828"></i>nicht rechtzeitig erreicht`;
+    h += `<b>Gebäude</b>` + [0, 1, 2, 3].map((k) => `<div class="z"><i style="background:${[SZ.gruen, SZ.gelb, SZ.orange, SZ.rot][k]}"></i><span>${STATUS.text([6, 2, 8, 0][k])}</span></div>`).join("");
   }
   const zu = legendeDiv.classList.contains("zu");
   legendeDiv.innerHTML = `<div class="kopf">Legende ${zu ? "▸" : "▾"}</div><div class="inhalt">${h}</div>`;
@@ -1246,16 +1247,27 @@ function infoAnPunkt(latlng) {
     <table style="margin-top:6px"><tr><th>Standort</th><th>${basisTxt}</th><th class="num">Fkt.</th></tr>${liste}</table>`).openOn(map);
 }
 
+function verteilung(e) {
+  const z = [0, 0, 0, 0];
+  for (let i = 0; i < e.codes.length; i++) z[STATUS.klasse(e.codes[i])]++;
+  const n = e.codes.length || 1;
+  return z.map((v) => v / n);
+}
 function kpiHtml(e, p) {
   if (!e.eg) return `<div class="hint">Fläche innerhalb der Stufe-1-Isochronen: <b>${pct(e.flaeche)}</b> des Gebiets.</div>`;
   const k = (t, v, cls = bewertungKlasse(v, p)) => `<div class="k"><div class="t">${t}</div><div class="v ${cls}">${pct(v)}</div></div>`;
+  const v = verteilung(e);
+  const farben = [SZ.gruen, SZ.gelb, SZ.orange, SZ.rot];
+  const balken = `<div style="display:flex;height:16px;border-radius:4px;overflow:hidden;margin:6px 0">${v.map((x, i) => x > 0 ? `<div title="${pct(x)}" style="width:${x * 100}%;background:${farben[i]}"></div>` : "").join("")}</div>`;
   return `<div class="kpi">
+    ${k(`Erreichungsgrad Schutzziel (Stufe 1 und 2)`, e.eg.alle)}
     ${k(`Stufe 1: ${p.f1} Fkt. in ${fmt(p.e1)} min`, e.eg.s1)}
     ${k(`Stufe 2: ${p.f2} Fkt. in ${fmt(p.e2)} min`, e.eg.s2)}
-    ${k("Erreichungsgrad gesamt (Stufe 1 und 2)", e.eg.alle)}
-    ${k(`Erstes Fahrzeug in ${fmt(p.e1)} min (nur Zeit)`, e.eg.zeit)}
+    ${k(`Erste Kräfte in ${fmt(p.e1)} min (nur Zeit)`, e.eg.zeit)}
   </div>
-  <div class="hint">Fläche innerhalb der Stufe-1-Isochronen: <b>${pct(e.flaeche)}</b> des Gebiets. Ziel ${fmt(p.ziel, 0)} %, kritisch unter ${fmt(p.kritisch, 0)} %.</div>`;
+  ${balken}
+  <table>${v.map((x, i) => `<tr><td><span class="farbe" style="background:${farben[i]}"></span> ${STATUS.text([6, 2, 8, 0][i])}</td><td class="num">${pct(x)}</td></tr>`).join("")}</table>
+  <div class="hint">Anteile der Gebäude. Maßgeblich für den Bedarfsplan ist der Erreichungsgrad des Schutzziels: Ziel ${fmt(p.ziel, 0)} %, unter ${fmt(p.kritisch, 0)} % kritisch. Fläche innerhalb der Stufe-1-Isochronen: ${pct(e.flaeche)}.</div>`;
 }
 
 function bandTabelle(r, e) {
@@ -1342,7 +1354,7 @@ function berichtHtml(autoDruck) {
     punkte: mitPunkte ? state.demand.punkte.map((q) => [Math.round(q.lng * 1e5) / 1e5, Math.round(q.lat * 1e5) / 1e5]) : [],
     codes: mitPunkte ? { tag: Array.from(r.tag.codes), nacht: Array.from(r.nacht.codes) } : { tag: [], nacht: [] },
     stationen: r.plan.map((s) => ({ name: s.name, farbe: s.farbe, lat: s.lat, lng: s.lng })),
-    ampel: ampel ? AMPEL.rot : null,
+    ampel: ampel ? (ampelDaten(r, "tag", modus).rot || AMPEL.rot) : null,
     rot: ampel && $("rotModus").value !== "gebiet" && r.mitGeb ? { siedlungen: (state.demand.siedlungen || []).map(runde), tag: rotPunkte(r, "tag").map(([a, b]) => [+a.toFixed(5), +b.toFixed(5)]), nacht: rotPunkte(r, "nacht").map(([a, b]) => [+a.toFixed(5), +b.toFixed(5)]) } : null,
     ebenen: ampel ? Object.fromEntries(["tag", "nacht"].map((sz) => [sz, ampelDaten(r, sz, modus).ebenen.map((eb) => ({ farbe: eb.farbe, geoms: eb.geoms.filter(Boolean).map(runde) }))])) : null,
     baender: r.baender,
@@ -1411,6 +1423,8 @@ ${block("tag", "Tag")}
 ${block("nacht", "Nacht")}
 <script>
 const D = ${JSON.stringify(daten)};
+const SZ = ${JSON.stringify(SZ)};
+const STATUS = { klasse: ${STATUS.klasse.toString().replace(/^klasse/, "function")} };
 const farbe = ${STATUS.farbe.toString().replace(/^farbe/, "function")};
 let offen = 0;
 function karte(sz) {
