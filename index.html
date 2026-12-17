@@ -57,6 +57,10 @@
   .szen button { flex:1; border-radius:0; }
   .szen button:first-child { border-radius:4px 0 0 4px; }
   .szen button:last-child { border-radius:0 4px 4px 0; }
+  .szen-map { display:flex; box-shadow:0 1px 5px rgba(0,0,0,.4); border-radius:6px; overflow:hidden; }
+  .szen-map button { border:0; border-radius:0; padding:10px 18px; font-size:15px; font-weight:600; background:#fff; min-width:84px; min-height:44px; }
+  .szen-map button + button { border-left:1px solid var(--rand); }
+  .szen-map button.aktiv { background:var(--rot); color:#fff; }
   .legend { background:#fff; padding:8px 10px; border-radius:6px; box-shadow:0 1px 4px rgba(0,0,0,.3); font-size:12px; line-height:1.6; }
   .legend i { display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:6px; vertical-align:-1px; }
   .fw-icon { background:var(--rot); color:#fff; border:2px solid #fff; border-radius:4px; font-weight:700; font-size:11px; text-align:center; line-height:20px; box-shadow:0 1px 4px rgba(0,0,0,.5); white-space:nowrap; }
@@ -229,10 +233,6 @@
           </select></div>
         <div style="flex:0 0 130px"><label for="rotRadius">Radius [m]</label><input type="number" id="rotRadius" value="200" min="25" max="2000" step="25"></div>
       </div>
-      <div class="szen">
-        <button id="szTag" class="aktiv">Tag</button>
-        <button id="szNacht">Nacht</button>
-      </div>
       <div id="ergebnis"><div class="hint">Noch keine Berechnung.</div></div>
     </div>
   </details>
@@ -356,6 +356,14 @@ L.control.layers(basis, {
 L.control.scale({ imperial: false }).addTo(map);
 const punktRenderer = L.canvas({ padding: 0.5 });
 
+const szenCtl = L.control({ position: "topright" });
+szenCtl.onAdd = () => {
+  const d = L.DomUtil.create("div", "szen-map");
+  d.innerHTML = '<button id="szTag" class="aktiv" title="Szenario Tag">☀️ Tag</button><button id="szNacht" title="Szenario Nacht">🌙 Nacht</button>';
+  L.DomEvent.disableClickPropagation(d);
+  return d;
+};
+szenCtl.addTo(map);
 const legende = L.control({ position: "bottomright" });
 const legendeDiv = L.DomUtil.create("div", "legend");
 legende.onAdd = () => legendeDiv;
