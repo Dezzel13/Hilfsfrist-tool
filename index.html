@@ -1502,17 +1502,23 @@ $("fileGeojson").onchange = async (e) => {
 $("btnSetzen").onclick = () => toggleSetzen();
 // Testdaten: Gerätehäuser der Samtgemeinde Ahlden (Koordinaten aus OpenStreetMap, Stand 2026)
 const TEST_AHLDEN = [
-  ["FF Hodenhagen", 52.7615531, 9.5865253],
-  ["FF Ahlden", 52.7609329, 9.5474550],
-  ["FF Eilte", 52.7593485, 9.5006971],
-  ["FF Grethem", 52.7309099, 9.5696575],
-  ["FF Hademstorf", 52.7145535, 9.6318903],
-  ["FF Eickeloh", 52.7300375, 9.6072238],
+  // Name, Breite, Länge, Funktionen Tag, Funktionen Nacht
+  ["FF Hodenhagen", 52.7615531, 9.5865253, 9, 22],
+  ["FF Ahlden", 52.7609329, 9.5474550, 6, 22],
+  ["FF Eilte", 52.7593485, 9.5006971, 4, 9],
+  ["FF Grethem", 52.7309099, 9.5696575, 5, 9],
+  ["FF Hademstorf", 52.7145535, 9.6318903, 4, 9],
+  ["FF Eickeloh", 52.7300375, 9.6072238, 9, 18],
 ];
 $("btnTestAhlden").onclick = async () => {
   const vorhanden = new Set(state.stations.map((s) => s.name));
   let neu = 0;
-  for (const [n, lat, lng] of TEST_AHLDEN) if (!vorhanden.has(n)) { addStation(lat, lng, n); neu++; }
+  for (const [n, lat, lng, tag, nacht] of TEST_AHLDEN) {
+    const vor = state.stations.find((s) => s.name === n);
+    if (vor) { vor.fkt = { tag, nacht }; continue; }
+    const st = addStation(lat, lng, n); st.fkt = { tag, nacht }; neu++;
+  }
+  invalidate(); renderStations();
   map.fitBounds(L.latLngBounds(TEST_AHLDEN.map(([, a, b]) => [a, b])).pad(0.4));
   setStatus(`${neu} Testfeuerwehrhäuser übernommen.${state.area ? "" : " Lade Gemeindegrenze …"}`, !state.area);
   if (state.area) return;
