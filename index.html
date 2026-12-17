@@ -370,6 +370,14 @@ szenCtl.onAdd = () => {
   return d;
 };
 szenCtl.addTo(map);
+const bewCtl = L.control({ position: "topright" });
+bewCtl.onAdd = () => {
+  const d = L.DomUtil.create("div", "szen-map");
+  d.innerHTML = '<button id="bwZeit" class="aktiv" title="Nur Eintreffzeit bewerten">⏱ Zeit</button><button id="bwStaerke" title="Eintreffzeit und Funktionsstärke bewerten">👥 Stärke</button>';
+  L.DomEvent.disableClickPropagation(d);
+  return d;
+};
+bewCtl.addTo(map);
 const legende = L.control({ position: "bottomright" });
 const legendeDiv = L.DomUtil.create("div", "legend");
 legende.onAdd = () => legendeDiv;
@@ -1538,7 +1546,15 @@ map.on("click", (e) => {
 });
 $("btnBerechnen").onclick = berechnen;
 $("szTag").onclick = () => setSzenario("tag");
-$("darstellung").onchange = () => renderKarte();
+function bewertungsKnoepfe() {
+  const v = $("darstellung").value;
+  $("bwZeit").classList.toggle("aktiv", v === "ampel");
+  $("bwStaerke").classList.toggle("aktiv", v === "ampelStaerke");
+}
+function setBewertung(v) { $("darstellung").value = v; bewertungsKnoepfe(); renderKarte(); }
+$("bwZeit").onclick = () => setBewertung("ampel");
+$("bwStaerke").onclick = () => setBewertung("ampelStaerke");
+$("darstellung").onchange = () => { bewertungsKnoepfe(); renderKarte(); };
 $("gebaeudeAnzeigen").onchange = () => renderKarte();
 $("rotModus").onchange = () => renderKarte();
 ["baender", "bandBasis"].forEach((k) => $(k).addEventListener("change", () => invalidate()));
