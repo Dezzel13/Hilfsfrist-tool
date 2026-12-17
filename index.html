@@ -45,7 +45,7 @@
   .mini { padding:2px 7px; font-size:12px; }
   .grid4 { display:grid; grid-template-columns:repeat(4, 1fr); gap:6px; }
   .grid4 label { margin-top:4px; }
-  #status { padding:8px 14px; font-size:12px; background:#fff; border-bottom:1px solid var(--rand); min-height:34px; }
+  #status { position:sticky; top:0; z-index:5; padding:8px 14px; font-size:12px; background:#fff; border-bottom:1px solid var(--rand); min-height:34px; }
   #status.busy::before { content:""; display:inline-block; width:10px; height:10px; border:2px solid var(--rot); border-right-color:transparent; border-radius:50%; animation:spin 0.8s linear infinite; margin-right:6px; vertical-align:-1px; }
   @keyframes spin { to { transform:rotate(360deg);} }
   .kpi { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin:8px 0; }
@@ -906,6 +906,7 @@ async function berechnen() {
   const baender = bandWerte.map((T, i) => ({ T, farbe: farben[i] }));
   const basis = $("bandBasis").value;
   laeuft = true; $("btnBerechnen").disabled = true;
+  $("side").scrollTo({ top: 0, behavior: "smooth" });
   try {
     let area = state.area;
     if (!area) {
