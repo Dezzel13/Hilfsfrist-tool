@@ -15,6 +15,8 @@ Webbasiertes Werkzeug für die Feuerwehrbedarfsplanung: Feuerwehrhäuser auf der
 - Export als HTML-Bericht und PDF (Druckdialog), Szenario speichern/laden als JSON
 - Keine Datenbank, kein Server: alles läuft im Browser
 
+- Test-Button: übernimmt die Feuerwehrhäuser der Samtgemeinde Ahlden und deren Grenze
+
 ## Quellen
 - MI Niedersachsen: Hinweise zur Durchführung der Brandschutzbedarfsplanung in Niedersachsen (2010)
 - AGBF-Bund: Qualitätskriterien für die Bedarfsplanung von Feuerwehren in Städten (Fortschreibung 2015)
