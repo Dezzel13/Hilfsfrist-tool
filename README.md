@@ -9,6 +9,7 @@ Webbasiertes Werkzeug für die Feuerwehrbedarfsplanung: Feuerwehrhäuser auf der
 - Standorte mit Ausrückezeit und verfügbaren Funktionen je Tag/Nacht
 - Isochronen über Valhalla/FOSSGIS (Standard, ohne Key), OpenRouteService (API-Key) oder Kreismethode
 - Erreichungsgrad über OSM-Gebäude: Stufe 1, Stufe 2, gesamt, je Standort und je Ortsteil
+- Rot wahlweise nur im Umkreis (Standard 200 m) nicht erreichter Gebäude oder im ganzen Gebiet
 - Ampel nach Zeit (Standard): grün bis 8 min, gelb bis 13 min, rot darüber; Ampel nach Funktionsstärke: grün nur dort, wo 9 Fkt. in 8 min und 15 Fkt. in 13 min ankommen; alternativ Isochronen als farbige Zeitstufen (z. B. 4/6/8/10/13/15 min), wahlweise als Eintreffzeit ab Alarmierung oder reine Fahrzeit; Tippen in die Karte zeigt, welcher Standort wann ankommt
 - Vorgaben Niedersachsen (MI-Hinweise 2010: 9 Fkt./8 min, 15 Fkt./13 min) und AGBF (10/16), alle Werte änderbar
 - Export als HTML-Bericht und PDF (Druckdialog), Szenario speichern/laden als JSON

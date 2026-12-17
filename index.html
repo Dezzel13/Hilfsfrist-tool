@@ -221,6 +221,14 @@
           </select></div>
         <div style="flex:0 0 130px"><label>&nbsp;</label><label style="margin:4px 0"><input type="checkbox" id="gebaeudeAnzeigen"> Gebäude zeigen</label></div>
       </div>
+      <div class="row">
+        <div><label for="rotModus">Rot (nicht erreicht) anzeigen</label>
+          <select id="rotModus">
+            <option value="saum" selected>nur um betroffene Gebäude</option>
+            <option value="gebiet">im ganzen Gebiet</option>
+          </select></div>
+        <div style="flex:0 0 130px"><label for="rotRadius">Radius [m]</label><input type="number" id="rotRadius" value="200" min="25" max="2000" step="25"></div>
+      </div>
       <div class="szen">
         <button id="szTag" class="aktiv">Tag</button>
         <button id="szNacht">Nacht</button>
@@ -329,7 +337,11 @@ map.createPane("baender");
 map.getPane("baender").style.zIndex = 390;
 map.getPane("baender").style.opacity = 0.5;
 map.getPane("baender").style.pointerEvents = "none";
+const rotRenderer = L.canvas({ pane: "baender", padding: 0.5 });
 const bandRenderer = L.svg({ pane: "baender" });
+// Reihenfolge festlegen: Rot (Canvas) liegt immer unter Gelb/Grün (SVG)
+L.circleMarker([0, 0], { renderer: rotRenderer, radius: 0 }).addTo(map).remove();
+L.circleMarker([0, 0], { renderer: bandRenderer, radius: 0 }).addTo(map).remove();
 const lyrBaender = L.layerGroup().addTo(map);
 const lyrPunkte = L.layerGroup().addTo(map);
 const lyrStationen = L.layerGroup().addTo(map);
@@ -920,11 +932,11 @@ async function auswerten(p, sz, plan, isoByStation, punkte, areaFeature, baender
   const orte = (n && state.demand ? state.demand.orte : []).map((o) => ({ name: o.name, n: 0, zeit: 0, s1: 0, s2: 0, alle: 0 }));
   for (let i = 0; i < n; i++) {
     const x = punkte[i].lng, y = punkte[i].lat;
-    let f1 = 0, f2 = 0, anz1 = 0, letzter = -1, bmin = 255;
+    let f1 = 0, f2 = 0, anz1 = 0, anz2 = 0, letzter = -1, bmin = 255;
     for (let k = 0; k < st.length; k++) {
       const t = st[k];
       if (t.P1 && inPoly(x, y, t.P1)) { f1 += t.fkt; anz1++; letzter = k; t.n1++; }
-      if (t.P2 && inPoly(x, y, t.P2)) f2 += t.fkt;
+      if (t.P2 && inPoly(x, y, t.P2)) { f2 += t.fkt; anz2++; }
       for (let j = 0; j < Math.min(bmin, t.PB.length); j++) if (t.PB[j] && inPoly(x, y, t.PB[j])) { bmin = j; break; }
     }
     band[i] = bmin;
@@ -934,6 +946,7 @@ async function auswerten(p, sz, plan, isoByStation, punkte, areaFeature, baender
     if (anz1 > 0) c |= 1;
     if (f1 >= p.f1) c |= 2;
     if (f2 >= p.f2) c |= 4;
+    if (anz2 > 0) c |= 8;
     codes[i] = c; sum1[i] = f1; sum2[i] = f2;
     if (c & 1) cZeit++;
     if (c & 2) cS1++;
@@ -1061,8 +1074,21 @@ function ampelDaten(r, sz, modus = "ampel") {
     titel: "Eintreffzeit nach Alarmierung",
   };
 }
+// Gebäude ohne Kräfte innerhalb der Stufe-2-Zeit
+function rotPunkte(r, sz) {
+  if (!r.mitGeb) return [];
+  const c = r[sz].codes, pk = state.demand.punkte, out = [];
+  for (let i = 0; i < pk.length; i++) if (!(c[i] & 8)) out.push([pk[i].lat, pk[i].lng]);
+  return out;
+}
 function zeichneEbenen(ziel, a, renderer) {
-  L.geoJSON(state.area.feature, { renderer, interactive: false, style: { stroke: false, fillColor: AMPEL.rot, fillOpacity: 1 } }).addTo(ziel);
+  const r = state.results;
+  if ($("rotModus").value === "gebiet") {
+    L.geoJSON(state.area.feature, { renderer, interactive: false, style: { stroke: false, fillColor: AMPEL.rot, fillOpacity: 1 } }).addTo(ziel);
+  } else {
+    const rad = Math.max(25, num("rotRadius") || 200);
+    for (const ll of rotPunkte(r, state.szenario)) L.circle(ll, { renderer: rotRenderer, radius: rad, stroke: false, fillColor: AMPEL.rot, fillOpacity: 1, interactive: false }).addTo(ziel);
+  }
   for (const eb of a.ebenen) for (const g of eb.geoms) {
     if (g) L.geoJSON(g, { renderer, interactive: false, style: { stroke: true, color: eb.farbe, weight: 1, opacity: 1, fillColor: eb.farbe, fillOpacity: 1 } }).addTo(ziel);
   }
@@ -1084,6 +1110,7 @@ function renderLegende() {
   let h = "";
   if (r && modus.startsWith("ampel")) {
     const a = ampelDaten(r, state.szenario, modus);
+    if ($("rotModus").value === "saum") a.legende[2] = [AMPEL.rot, a.legende[2][1] + ` (Umkreis ${fmt(Math.max(25, num("rotRadius") || 200), 0)} m um Gebäude)`];
     h += `<b>${a.titel}</b><br>` + a.legende.map(([f, t]) => `<i style="background:${f};border-radius:2px"></i>${t}<br>`).join("");
   } else if (r && modus === "baender") {
     const titel = r.basis === "eintreff" ? "Eintreffzeit nach Alarmierung" : "Reine Fahrzeit";
@@ -1262,6 +1289,7 @@ function berichtHtml(autoDruck) {
     codes: mitPunkte ? { tag: Array.from(r.tag.codes), nacht: Array.from(r.nacht.codes) } : { tag: [], nacht: [] },
     stationen: r.plan.map((s) => ({ name: s.name, farbe: s.farbe, lat: s.lat, lng: s.lng })),
     ampel: ampel ? AMPEL.rot : null,
+    rot: ampel && $("rotModus").value === "saum" ? { radius: Math.max(25, num("rotRadius") || 200), tag: rotPunkte(r, "tag").map(([a, b]) => [+a.toFixed(5), +b.toFixed(5)]), nacht: rotPunkte(r, "nacht").map(([a, b]) => [+a.toFixed(5), +b.toFixed(5)]) } : null,
     ebenen: ampel ? Object.fromEntries(["tag", "nacht"].map((sz) => [sz, ampelDaten(r, sz, modus).ebenen.map((eb) => ({ farbe: eb.farbe, geoms: eb.geoms.filter(Boolean).map(runde) }))])) : null,
     baender: r.baender,
     iso: Object.fromEntries(["tag", "nacht"].map((sz) => [sz, ampel ? [] : r[sz].stationen.map((t) => ({ gb: t.gb.map(runde) }))])),
@@ -1337,9 +1365,13 @@ function karte(sz) {
   offen++; t.once("load", () => { offen--; fertig(); });
   const gb = L.geoJSON(D.area, { style: { color: "#222", weight: 2.5, dashArray: "6 4", fill: false } }).addTo(m);
   m.createPane("baender"); m.getPane("baender").style.zIndex = 390; m.getPane("baender").style.opacity = 0.5;
+  const rc = L.canvas({ pane: "baender" });
   const br = L.svg({ pane: "baender" });
+  L.circleMarker([0, 0], { renderer: rc, radius: 0 }).addTo(m).remove();
+  L.circleMarker([0, 0], { renderer: br, radius: 0 }).addTo(m).remove();
   if (D.ampel) {
-    L.geoJSON(D.area, { renderer: br, interactive: false, style: { stroke: false, fillColor: D.ampel, fillOpacity: 1 } }).addTo(m);
+    if (D.rot) D.rot[sz].forEach((ll) => L.circle(ll, { renderer: rc, radius: D.rot.radius, stroke: false, fillColor: D.ampel, fillOpacity: 1, interactive: false }).addTo(m));
+    else L.geoJSON(D.area, { renderer: br, interactive: false, style: { stroke: false, fillColor: D.ampel, fillOpacity: 1 } }).addTo(m);
     D.ebenen[sz].forEach((eb) => eb.geoms.forEach((g) => L.geoJSON(g, { renderer: br, interactive: false, style: { color: eb.farbe, weight: 1, opacity: 1, fillColor: eb.farbe, fillOpacity: 1 } }).addTo(m)));
   }
   for (let j = D.baender.length - 1; j >= 0; j--) D.iso[sz].forEach((i) => {
@@ -1431,6 +1463,8 @@ $("btnBerechnen").onclick = berechnen;
 $("szTag").onclick = () => setSzenario("tag");
 $("darstellung").onchange = () => renderKarte();
 $("gebaeudeAnzeigen").onchange = () => renderKarte();
+$("rotModus").onchange = () => renderKarte();
+$("rotRadius").addEventListener("change", () => renderKarte());
 ["baender", "bandBasis"].forEach((k) => $(k).addEventListener("change", () => invalidate()));
 $("mitGebaeuden").addEventListener("change", () => invalidate());
 $("szNacht").onclick = () => setSzenario("nacht");
