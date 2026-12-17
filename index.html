@@ -11,7 +11,7 @@
   :root { --rot:#c62828; --gruen:#2e7d32; --gelb:#f9a825; --orange:#ef6c00; --grau:#757575; --rand:#d0d4da; --bg:#f6f7f9; }
   * { box-sizing: border-box; }
   html, body { margin:0; height:100%; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; font-size:14px; color:#1d1f23; }
-  #app { display:flex; height:100vh; }
+  #app { display:flex; height:100vh; height:100dvh; }
   #side { width:430px; min-width:340px; overflow-y:auto; background:var(--bg); border-right:1px solid var(--rand); }
   #map { flex:1; }
   header { background:var(--rot); color:#fff; padding:12px 14px; }
@@ -61,7 +61,12 @@
   .szen-map button { border:0; border-radius:0; padding:10px 18px; font-size:15px; font-weight:600; background:#fff; min-width:84px; min-height:44px; }
   .szen-map button + button { border-left:1px solid var(--rand); }
   .szen-map button.aktiv { background:var(--rot); color:#fff; }
-  .legend { background:#fff; padding:8px 10px; border-radius:6px; box-shadow:0 1px 4px rgba(0,0,0,.3); font-size:12px; line-height:1.6; }
+  .legend { background:#fff; padding:8px 10px; border-radius:6px; box-shadow:0 1px 4px rgba(0,0,0,.3); font-size:12px; line-height:1.35; max-width:250px; max-height:45vh; overflow-y:auto; }
+  .legend .z { display:flex; gap:6px; align-items:flex-start; margin:3px 0; }
+  .legend .z i { flex:none; margin:2px 0 0 0 !important; }
+  .legend b { display:block; margin:4px 0 2px; }
+  .legend.zu .inhalt { display:none; }
+  .legend .kopf { cursor:pointer; font-weight:700; user-select:none; }
   .legend i { display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:6px; vertical-align:-1px; }
   .fw-icon { background:var(--rot); color:#fff; border:2px solid #fff; border-radius:4px; font-weight:700; font-size:11px; text-align:center; line-height:20px; box-shadow:0 1px 4px rgba(0,0,0,.5); white-space:nowrap; }
   .fw-icon.inaktiv { background:#888; }
@@ -226,13 +231,13 @@
         <div style="flex:0 0 130px"><label>&nbsp;</label><label style="margin:4px 0"><input type="checkbox" id="gebaeudeAnzeigen"> Gebäude zeigen</label></div>
       </div>
       <div class="row">
-        <div><label for="rotModus">Rot (nicht erreicht) anzeigen</label>
+        <div><label for="rotModus">Rot (nicht erreicht) zeigen auf</label>
           <select id="rotModus">
-            <option value="saum" selected>nur um betroffene Gebäude</option>
-            <option value="gebiet">im ganzen Gebiet</option>
+            <option value="siedlung" selected>Siedlungsflächen und Einzelgebäude</option>
+            <option value="gebiet">dem ganzen Gebiet</option>
           </select></div>
-        <div style="flex:0 0 130px"><label for="rotRadius">Radius [m]</label><input type="number" id="rotRadius" value="200" min="25" max="2000" step="25"></div>
       </div>
+      <div class="hint">Siedlungsflächen sind die bebauten Flächen aus OpenStreetMap (Wohn-, Gewerbe-, Industrie- und Hofflächen). Gebäude außerhalb davon erscheinen als roter Punkt.</div>
       <div id="ergebnis"><div class="hint">Noch keine Berechnung.</div></div>
     </div>
   </details>
@@ -367,6 +372,14 @@ szenCtl.addTo(map);
 const legende = L.control({ position: "bottomright" });
 const legendeDiv = L.DomUtil.create("div", "legend");
 legende.onAdd = () => legendeDiv;
+L.DomEvent.disableClickPropagation(legendeDiv);
+L.DomEvent.disableScrollPropagation(legendeDiv);
+legendeDiv.addEventListener("click", (ev) => {
+  if (!ev.target.closest(".kopf")) return;
+  legendeDiv.classList.toggle("zu");
+  legendeDiv.querySelector(".kopf").textContent = "Legende " + (legendeDiv.classList.contains("zu") ? "▸" : "▾");
+});
+if (window.innerWidth < 900) legendeDiv.classList.add("zu");
 legende.addTo(map);
 
 // ---------------------------------------------------------------------------
@@ -778,11 +791,28 @@ async function ladeGebaeude(areaFeature) {
   const filter = typen.length ? `["building"!~"^(${typen.join("|")})$"]` : "";
   const q = `[out:json][timeout:120];
 (way["building"]${filter}(${b});relation["building"]${filter}(${b}););out ids center qt;
-node["place"~"^(city|town|village|hamlet|suburb|quarter|isolated_dwelling|farm)$"](${b});out qt;`;
+node["place"~"^(city|town|village|hamlet|suburb|quarter|isolated_dwelling|farm)$"](${b});out qt;
+way["landuse"~"^(residential|farmyard|commercial|industrial|retail)$"](${b});out geom qt;`;
   const data = await overpass(q);
   const P = preparePoly(areaFeature.geometry);
-  const punkte = [], orte = [];
+  const punkte = [], orte = [], siedlungen = [];
   for (const el of data.elements) {
+    if (el.type === "way" && el.tags?.landuse && Array.isArray(el.geometry)) {
+      const ring = el.geometry.map((g) => [g.lon, g.lat]);
+      if (ring.length < 4) continue;
+      const a = ring[0], z = ring[ring.length - 1];
+      if (a[0] !== z[0] || a[1] !== z[1]) continue;
+      let geom = { type: "Polygon", coordinates: [ring] };
+      if (!ring.every((c) => inPoly(c[0], c[1], P))) {
+        if (!ring.some((c) => inPoly(c[0], c[1], P))) {
+          const bb2 = turf.bbox(geom), ab = P.bbox;
+          if (bb2[0] > ab[2] || bb2[2] < ab[0] || bb2[1] > ab[3] || bb2[3] < ab[1]) continue;
+        }
+        try { const f = turf.intersect(turf.featureCollection([{ type: "Feature", properties: {}, geometry: geom }, areaFeature])); if (!f) continue; geom = f.geometry; } catch (e) { continue; }
+      }
+      siedlungen.push(geom);
+      continue;
+    }
     if (el.type === "node") {
       if (el.tags?.place && inPoly(el.lon, el.lat, P)) orte.push({ name: el.tags.name || "(ohne Namen)", lng: el.lon, lat: el.lat, place: el.tags.place });
       continue;
@@ -791,7 +821,10 @@ node["place"~"^(city|town|village|hamlet|suburb|quarter|isolated_dwelling|farm)$
     if (!c || !inPoly(c.lon, c.lat, P)) continue;
     punkte.push({ lng: c.lon, lat: c.lat });
   }
-  return { quelle: "OSM-Gebäude", punkte, orte: zuordnungOrte(punkte, orte) };
+  // Gebäude außerhalb aller Siedlungsflächen markieren (Einzelgehöfte usw.)
+  const SP = siedlungen.map(preparePoly);
+  for (const q of punkte) q.einzeln = !SP.some((sp) => inPoly(q.lng, q.lat, sp));
+  return { quelle: "OSM-Gebäude", punkte, orte: zuordnungOrte(punkte, orte), siedlungen };
 }
 
 // Einzelgehöfte und Höfe nur als Ortsteil verwenden, wenn sonst nichts in der Nähe ist
@@ -1082,23 +1115,25 @@ function ampelDaten(r, sz, modus = "ampel") {
     titel: "Eintreffzeit nach Alarmierung",
   };
 }
-// Gebäude ohne Kräfte innerhalb der Stufe-2-Zeit
+// Einzelgebäude außerhalb der Siedlungsflächen ohne Kräfte innerhalb der Stufe-2-Zeit
 function rotPunkte(r, sz) {
   if (!r.mitGeb) return [];
   const c = r[sz].codes, pk = state.demand.punkte, out = [];
-  for (let i = 0; i < pk.length; i++) if (!(c[i] & 8)) out.push([pk[i].lat, pk[i].lng]);
+  for (let i = 0; i < pk.length; i++) if (pk[i].einzeln && !(c[i] & 8)) out.push([pk[i].lat, pk[i].lng]);
   return out;
 }
 function zeichneEbenen(ziel, a, renderer) {
   const r = state.results;
-  if ($("rotModus").value === "gebiet") {
+  if ($("rotModus").value === "gebiet" || !r.mitGeb) {
     L.geoJSON(state.area.feature, { renderer, interactive: false, style: { stroke: false, fillColor: AMPEL.rot, fillOpacity: 1 } }).addTo(ziel);
   } else {
-    const rad = Math.max(25, num("rotRadius") || 200);
-    for (const ll of rotPunkte(r, state.szenario)) L.circle(ll, { renderer: rotRenderer, radius: rad, stroke: false, fillColor: AMPEL.rot, fillOpacity: 1, interactive: false }).addTo(ziel);
+    for (const g of state.demand.siedlungen || []) L.geoJSON(g, { renderer, interactive: false, style: { stroke: true, color: AMPEL.rot, weight: 1, fillColor: AMPEL.rot, fillOpacity: 1 } }).addTo(ziel);
   }
   for (const eb of a.ebenen) for (const g of eb.geoms) {
     if (g) L.geoJSON(g, { renderer, interactive: false, style: { stroke: true, color: eb.farbe, weight: 1, opacity: 1, fillColor: eb.farbe, fillOpacity: 1 } }).addTo(ziel);
+  }
+  if ($("rotModus").value !== "gebiet" && r.mitGeb) {
+    for (const ll of rotPunkte(r, state.szenario)) L.circleMarker(ll, { renderer: punktRenderer, radius: 4, color: "#fff", weight: 1, fillColor: AMPEL.rot, fillOpacity: 1, interactive: false }).addTo(lyrPunkte);
   }
 }
 
@@ -1118,8 +1153,8 @@ function renderLegende() {
   let h = "";
   if (r && modus.startsWith("ampel")) {
     const a = ampelDaten(r, state.szenario, modus);
-    if ($("rotModus").value === "saum") a.legende[2] = [AMPEL.rot, a.legende[2][1] + ` (Umkreis ${fmt(Math.max(25, num("rotRadius") || 200), 0)} m um Gebäude)`];
-    h += `<b>${a.titel}</b><br>` + a.legende.map(([f, t]) => `<i style="background:${f};border-radius:2px"></i>${t}<br>`).join("");
+    if ($("rotModus").value !== "gebiet" && r.mitGeb) a.legende[2] = [AMPEL.rot, a.legende[2][1] + " (Siedlungsflächen, Punkt = Einzelgebäude)"];
+    h += `<b>${a.titel}</b>` + a.legende.map(([f, t]) => `<div class="z"><i style="background:${f};border-radius:2px"></i><span>${t}</span></div>`).join("");
   } else if (r && modus === "baender") {
     const titel = r.basis === "eintreff" ? "Eintreffzeit nach Alarmierung" : "Reine Fahrzeit";
     h += `<b>${titel}</b><br>` + r.baender.map((b, k) => `<i style="background:${b.farbe};border-radius:2px"></i>${bandLabel(r.baender, k)}<br>`).join("");
@@ -1134,7 +1169,8 @@ function renderLegende() {
       <i style="background:#f9a825"></i>rechtzeitig, zu wenig Funktionen<br>
       <i style="background:#c62828"></i>nicht rechtzeitig erreicht`;
   }
-  legendeDiv.innerHTML = h;
+  const zu = legendeDiv.classList.contains("zu");
+  legendeDiv.innerHTML = `<div class="kopf">Legende ${zu ? "▸" : "▾"}</div><div class="inhalt">${h}</div>`;
 }
 
 function renderKarte() {
@@ -1297,7 +1333,7 @@ function berichtHtml(autoDruck) {
     codes: mitPunkte ? { tag: Array.from(r.tag.codes), nacht: Array.from(r.nacht.codes) } : { tag: [], nacht: [] },
     stationen: r.plan.map((s) => ({ name: s.name, farbe: s.farbe, lat: s.lat, lng: s.lng })),
     ampel: ampel ? AMPEL.rot : null,
-    rot: ampel && $("rotModus").value === "saum" ? { radius: Math.max(25, num("rotRadius") || 200), tag: rotPunkte(r, "tag").map(([a, b]) => [+a.toFixed(5), +b.toFixed(5)]), nacht: rotPunkte(r, "nacht").map(([a, b]) => [+a.toFixed(5), +b.toFixed(5)]) } : null,
+    rot: ampel && $("rotModus").value !== "gebiet" && r.mitGeb ? { siedlungen: (state.demand.siedlungen || []).map(runde), tag: rotPunkte(r, "tag").map(([a, b]) => [+a.toFixed(5), +b.toFixed(5)]), nacht: rotPunkte(r, "nacht").map(([a, b]) => [+a.toFixed(5), +b.toFixed(5)]) } : null,
     ebenen: ampel ? Object.fromEntries(["tag", "nacht"].map((sz) => [sz, ampelDaten(r, sz, modus).ebenen.map((eb) => ({ farbe: eb.farbe, geoms: eb.geoms.filter(Boolean).map(runde) }))])) : null,
     baender: r.baender,
     iso: Object.fromEntries(["tag", "nacht"].map((sz) => [sz, ampel ? [] : r[sz].stationen.map((t) => ({ gb: t.gb.map(runde) }))])),
@@ -1378,9 +1414,10 @@ function karte(sz) {
   L.circleMarker([0, 0], { renderer: rc, radius: 0 }).addTo(m).remove();
   L.circleMarker([0, 0], { renderer: br, radius: 0 }).addTo(m).remove();
   if (D.ampel) {
-    if (D.rot) D.rot[sz].forEach((ll) => L.circle(ll, { renderer: rc, radius: D.rot.radius, stroke: false, fillColor: D.ampel, fillOpacity: 1, interactive: false }).addTo(m));
+    if (D.rot) D.rot.siedlungen.forEach((g) => L.geoJSON(g, { renderer: br, interactive: false, style: { color: D.ampel, weight: 1, fillColor: D.ampel, fillOpacity: 1 } }).addTo(m));
     else L.geoJSON(D.area, { renderer: br, interactive: false, style: { stroke: false, fillColor: D.ampel, fillOpacity: 1 } }).addTo(m);
     D.ebenen[sz].forEach((eb) => eb.geoms.forEach((g) => L.geoJSON(g, { renderer: br, interactive: false, style: { color: eb.farbe, weight: 1, opacity: 1, fillColor: eb.farbe, fillOpacity: 1 } }).addTo(m)));
+    if (D.rot) { const pr = L.canvas(); D.rot[sz].forEach((ll) => L.circleMarker(ll, { renderer: pr, radius: 4, color: "#fff", weight: 1, fillColor: D.ampel, fillOpacity: 1 }).addTo(m)); }
   }
   for (let j = D.baender.length - 1; j >= 0; j--) D.iso[sz].forEach((i) => {
     if (i.gb[j]) L.geoJSON(i.gb[j], { renderer: br, interactive: false, style: { color: D.baender[j].farbe, weight: 1, opacity: 1, fillColor: D.baender[j].farbe, fillOpacity: 1 } }).addTo(m);
@@ -1472,7 +1509,6 @@ $("szTag").onclick = () => setSzenario("tag");
 $("darstellung").onchange = () => renderKarte();
 $("gebaeudeAnzeigen").onchange = () => renderKarte();
 $("rotModus").onchange = () => renderKarte();
-$("rotRadius").addEventListener("change", () => renderKarte());
 ["baender", "bandBasis"].forEach((k) => $(k).addEventListener("change", () => invalidate()));
 $("mitGebaeuden").addEventListener("change", () => invalidate());
 $("szNacht").onclick = () => setSzenario("nacht");
