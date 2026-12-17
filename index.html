@@ -233,6 +233,7 @@
       </div>
       <div class="hint">Eintreffzeit = Ausrückezeit des Standorts + Fahrzeit. Bei „reiner Fahrzeit“ entsprechen die Stufen der klassischen Isochrone ab dem Feuerwehrhaus.</div>
       <label><input type="checkbox" id="mitGebaeuden" checked> Erreichungsgrad über Gebäude aus OSM berechnen</label>
+      <label><input type="checkbox" id="ohneAnbindung" checked> Gebäude ohne befahrbare Straße im Umkreis von 200 m nicht mitzählen (grau, extra ausgewiesen)</label>
       <button class="prim" id="btnBerechnen" style="width:100%;padding:9px;margin-top:8px">Isochronen und Erreichungsgrad berechnen</button>
       <div class="row" style="margin-top:8px">
         <div><label for="darstellung">Darstellung auf der Karte</label>
@@ -316,14 +317,15 @@ const SZ = { gruen: "#1a9850", gelb: "#fee08b", orange: "#f46d43", rot: "#a50026
 const STATUS = {
   // Bitmaske je Bezugspunkt: 1 = Kräfte in Stufe-1-Zeit, 2 = Stufe 1 mit Stärke, 4 = Stufe 2 mit Stärke, 8 = Kräfte in Stufe-2-Zeit
   klasse(code) {
+    if (code & 16) return 4;                  // ohne Straßenanbindung, nicht gewertet
     if ((code & 2) && (code & 4)) return 0;   // Schutzziel erfüllt
     if (code & 2) return 1;                   // Stufe 1 erfüllt, Stufe 2 nicht
     if (code & 8) return 2;                   // Kräfte bis Stufe-2-Zeit da, Stufe 1 verfehlt
     return 3;                                 // keine Kräfte bis Stufe-2-Zeit
   },
-  farbe(code) { return [SZ.gruen, SZ.gelb, SZ.orange, SZ.rot][STATUS.klasse(code)]; },
+  farbe(code) { return [SZ.gruen, SZ.gelb, SZ.orange, SZ.rot, "#8a8f98"][STATUS.klasse(code)]; },
   text(code) {
-    return ["Schutzziel erfüllt (Stufe 1 und 2)", "Stufe 1 erfüllt, Stufe 2 verfehlt", "Stufe 1 verfehlt, Kräfte erst später oder zu schwach", "Keine Kräfte innerhalb der Stufe-2-Zeit"][STATUS.klasse(code)];
+    return ["Schutzziel erfüllt (Stufe 1 und 2)", "Stufe 1 erfüllt, Stufe 2 verfehlt", "Stufe 1 verfehlt, Kräfte erst später oder zu schwach", "Keine Kräfte innerhalb der Stufe-2-Zeit", "Ohne Straßenanbindung (nicht gewertet)"][STATUS.klasse(code)];
   }
 };
 
@@ -723,6 +725,50 @@ function netzBbox() {
   const lng = pts.map((x) => x[0]), lat = pts.map((x) => x[1]);
   const pad = 0.035; // ca. 3–4 km
   return [Math.min(...lng) - pad * 1.6, Math.min(...lat) - pad, Math.max(...lng) + pad * 1.6, Math.max(...lat) + pad].map((v) => +v.toFixed(3));
+}
+
+// Markiert Gebäude, die keine befahrbare Straße (bzw. Feldweg, falls im Routing erlaubt) im Umkreis von MI_RADIUS haben
+async function markiereAnbindung(p, punkte) {
+  const netz = await ladeNetz(p);
+  const key = netz.key + "|" + punkte.length;
+  if (state.anbindungKey === key && punkte.length && "ohneStrasse" in punkte[0]) return;
+  setStatus("Prüfe Straßenanbindung der Gebäude …", true);
+  await sleep(10);
+  const R = MI_RADIUS, Z = R;                       // Zellgröße = Radius -> 3x3-Nachbarschaft genügt
+  const mLat = 111320, mLng = 111320 * netz.cosLat;
+  const zelle = new Map();
+  const add = (x, y) => {
+    const k = Math.floor(x * mLng / Z) + "," + Math.floor(y * mLat / Z);
+    let a = zelle.get(k); if (!a) zelle.set(k, a = []); a.push(x, y);
+  };
+  const { lat, lng, start, ziel } = netz, n = lat.length;
+  for (let i = 0; i < n; i++) {
+    for (let e = start[i]; e < start[i + 1]; e++) {
+      const j = ziel[e];
+      if (j < i && start[j] < start[j + 1]) {        // Kante nur einmal abtasten, falls Gegenrichtung existiert
+        let dup = false; for (let f = start[j]; f < start[j + 1]; f++) if (ziel[f] === i) { dup = true; break; }
+        if (dup) continue;
+      }
+      const dx = (lng[j] - lng[i]) * mLng, dy = (lat[j] - lat[i]) * mLat;
+      const schritte = Math.max(1, Math.ceil(Math.sqrt(dx * dx + dy * dy) / 40));
+      for (let s = 0; s <= schritte; s++) add(lng[i] + (lng[j] - lng[i]) * s / schritte, lat[i] + (lat[j] - lat[i]) * s / schritte);
+    }
+  }
+  const R2 = R * R;
+  for (let q = 0; q < punkte.length; q++) {
+    const P = punkte[q], cx = Math.floor(P.lng * mLng / Z), cy = Math.floor(P.lat * mLat / Z);
+    let ok = false;
+    for (let a = -1; a <= 1 && !ok; a++) for (let b = -1; b <= 1 && !ok; b++) {
+      const arr = zelle.get((cx + a) + "," + (cy + b)); if (!arr) continue;
+      for (let t = 0; t < arr.length; t += 2) {
+        const dx = (arr[t] - P.lng) * mLng, dy = (arr[t + 1] - P.lat) * mLat;
+        if (dx * dx + dy * dy <= R2) { ok = true; break; }
+      }
+    }
+    P.ohneStrasse = !ok;
+    if (q % 5000 === 4999) await sleep(0);
+  }
+  state.anbindungKey = key;
 }
 
 async function ladeNetz(p) {
@@ -1140,10 +1186,17 @@ async function berechnen() {
     }
     const mitGeb = $("mitGebaeuden").checked && !!state.demand;
     const punkte = mitGeb ? state.demand.punkte : [];
+    let anbindungFehler = null;
+    if (mitGeb) {
+      if ($("ohneAnbindung").checked) {
+        try { await markiereAnbindung(p, punkte); }
+        catch (e) { anbindungFehler = e.message; punkte.forEach((q) => q.ohneStrasse = false); }
+      } else punkte.forEach((q) => q.ohneStrasse = false);
+    }
 
     if (mitGeb) setStatus(`Werte ${punkte.length.toLocaleString("de-DE")} Gebäude aus …`, true);
     await sleep(10);
-    const res = { params: p, baender, basis, mitGeb, gebaeudeFehler, quelle: mitGeb ? state.demand.quelle : null, n: punkte.length, tag: null, nacht: null, plan: [] };
+    const res = { params: p, baender, basis, mitGeb, gebaeudeFehler, anbindungFehler, quelle: mitGeb ? state.demand.quelle : null, n: punkte.length, tag: null, nacht: null, plan: [] };
     for (const sz of ["tag", "nacht"]) {
       res[sz] = await auswerten(p, sz, plan, isoByStation, punkte, area.feature, baender);
     }
@@ -1178,9 +1231,10 @@ async function auswerten(p, sz, plan, isoByStation, punkte, areaFeature, baender
   const sum1 = new Uint16Array(n), sum2 = new Uint16Array(n);
   const band = new Uint8Array(n);                 // frühestes Zeitband (Index), 255 = keins
   const bandZaehl = new Array(baender.length).fill(0);
-  let cZeit = 0, cS1 = 0, cS2 = 0, cAlle = 0;
+  let cZeit = 0, cS1 = 0, cS2 = 0, cAlle = 0, cOhne = 0;
   const orte = (n && state.demand ? state.demand.orte : []).map((o) => ({ name: o.name, n: 0, zeit: 0, s1: 0, s2: 0, alle: 0 }));
   for (let i = 0; i < n; i++) {
+    if (punkte[i].ohneStrasse) { codes[i] = 16; band[i] = 255; cOhne++; continue; }
     const x = punkte[i].lng, y = punkte[i].lat;
     let f1 = 0, f2 = 0, anz1 = 0, anz2 = 0, letzter = -1, bmin = 255;
     for (let k = 0; k < st.length; k++) {
@@ -1209,9 +1263,10 @@ async function auswerten(p, sz, plan, isoByStation, punkte, areaFeature, baender
     }
     if (i % 5000 === 4999) await sleep(0);
   }
-  // kumulierter Anteil der Gebäude je Zeitband
+  // kumulierter Anteil der Gebäude je Zeitband (nur Gebäude mit Straßenanbindung)
+  const nEff = n - cOhne;
   let kum = 0;
-  const bandAnteil = bandZaehl.map((z) => (kum += z, n ? kum / n : null));
+  const bandAnteil = bandZaehl.map((z) => (kum += z, nEff ? kum / nEff : null));
   // Flächenabdeckung je Zeitband (Vereinigung aller Standorte ∩ Gebiet)
   const flaecheAnteil = (geoms) => {
     try {
@@ -1226,7 +1281,8 @@ async function auswerten(p, sz, plan, isoByStation, punkte, areaFeature, baender
   const bandFlaeche = baender.map((_, j) => flaecheAnteil(st.map((t) => t.gb[j])));
   return {
     codes, sum1, sum2, band, flaeche, bandAnteil, bandFlaeche,
-    eg: n ? { zeit: cZeit / n, s1: cS1 / n, s2: cS2 / n, alle: cAlle / n } : null,
+    nOhne: cOhne, nEff,
+    eg: nEff ? { zeit: cZeit / nEff, s1: cS1 / nEff, s2: cS2 / nEff, alle: cAlle / nEff } : null,
     prep: st.map((t) => ({ name: t.s.name, farbe: t.s.farbe, fkt: t.fkt, P1: t.P1, P2: t.P2, PB: t.PB })),
     stationen: st.map((t) => ({ id: t.s.id, name: t.s.name, farbe: t.s.farbe, fkt: t.fkt, fz1: t.fz1, fz2: t.fz2, n1: t.n1, allein: t.allein, g1: t.g1, g2: t.g2, gb: t.gb })),
     orte: orte.filter((o) => o.n > 0).sort((a, b) => a.alle / a.n - b.alle / b.n),
@@ -1382,7 +1438,7 @@ function klassenOptionen(r, sz, modus) {
 function rotPunkte(r, sz) {
   if (!r.mitGeb) return [];
   const c = r[sz].codes, pk = state.demand.punkte, out = [];
-  for (let i = 0; i < pk.length; i++) if (pk[i].einzeln && !(c[i] & 8)) out.push([pk[i].lat, pk[i].lng]);
+  for (let i = 0; i < pk.length; i++) if (pk[i].einzeln && !(c[i] & 8) && !(c[i] & 16)) out.push([pk[i].lat, pk[i].lng]);
   return out;
 }
 function zeichneBaender(ziel, stationen, baender, renderer) {
@@ -1412,7 +1468,8 @@ function renderLegende() {
       <span style="display:inline-block;width:18px;border-top:2px dashed #555;margin-right:4px;vertical-align:3px"></span>Isochrone Stufe 2<br>`;
   }
   if (r && r.mitGeb && $("gebaeudeAnzeigen").checked) {
-    h += `<b>Gebäude</b>` + [0, 1, 2, 3].map((k) => `<div class="z"><i style="background:${[SZ.gruen, SZ.gelb, SZ.orange, SZ.rot][k]}"></i><span>${STATUS.text([6, 2, 8, 0][k])}</span></div>`).join("");
+    h += `<b>Gebäude</b>` + [0, 1, 2, 3].map((k) => `<div class="z"><i style="background:${[SZ.gruen, SZ.gelb, SZ.orange, SZ.rot][k]}"></i><span>${STATUS.text([6, 2, 8, 0][k])}</span></div>`).join("")
+      + (r.tag?.nOhne ? `<div class="z"><i style="background:#8a8f98"></i><span>${STATUS.text(16)}</span></div>` : "");
   }
   const zu = legendeDiv.classList.contains("zu");
   legendeDiv.innerHTML = `<div class="kopf">Legende ${zu ? "▸" : "▾"}</div><div class="inhalt">${h}</div>`;
@@ -1484,10 +1541,10 @@ function infoAnPunkt(latlng) {
 }
 
 function verteilung(e) {
-  const z = [0, 0, 0, 0];
+  const z = [0, 0, 0, 0, 0];
   for (let i = 0; i < e.codes.length; i++) z[STATUS.klasse(e.codes[i])]++;
-  const n = e.codes.length || 1;
-  return z.map((v) => v / n);
+  const n = (e.codes.length - z[4]) || 1;
+  return z.slice(0, 4).map((v) => v / n);
 }
 function kpiHtml(e, p) {
   if (!e.eg) return `<div class="hint">Fläche innerhalb der Stufe-1-Isochronen: <b>${pct(e.flaeche)}</b> des Gebiets.</div>`;
@@ -1503,6 +1560,7 @@ function kpiHtml(e, p) {
   </div>
   ${balken}
   <table>${v.map((x, i) => `<tr><td><span class="farbe" style="background:${farben[i]}"></span> ${STATUS.text([6, 2, 8, 0][i])}</td><td class="num">${pct(x)}</td></tr>`).join("")}</table>
+  ${e.nOhne ? `<div class="hint"><span class="farbe" style="background:#8a8f98"></span> <b>${e.nOhne.toLocaleString("de-DE")} Gebäude ohne befahrbare Straße im Umkreis von ${MI_RADIUS} m</b> (z. B. Schuppen, Hütten, Gebäude im Wald oder auf Feldern) sind nicht mitgezählt. Alle Prozentwerte beziehen sich auf die ${e.nEff.toLocaleString("de-DE")} angebundenen Gebäude.</div>` : ""}
   <div class="hint">Anteile der Gebäude. Maßgeblich für den Bedarfsplan ist der Erreichungsgrad des Schutzziels: Ziel ${fmt(p.ziel, 0)} %, unter ${fmt(p.kritisch, 0)} % kritisch. Fläche innerhalb der Stufe-1-Isochronen: ${pct(e.flaeche)}.</div>`;
 }
 
@@ -1540,6 +1598,7 @@ function renderErgebnis() {
   $("ergebnis").innerHTML = `
     <div class="hint">${kopf}</div>
     ${r.gebaeudeFehler ? `<div class="warn">Erreichungsgrad über Gebäude nicht verfügbar: ${esc(r.gebaeudeFehler)}<br>Die Isochronen sind trotzdem berechnet. Später einfach erneut auf „Berechnen“ tippen, dann wird nur der Gebäudeabruf wiederholt.</div>` : ""}
+    ${r.anbindungFehler ? `<div class="warn">Straßenanbindung der Gebäude konnte nicht geprüft werden (${esc(r.anbindungFehler)}). Es wurden alle Gebäude gewertet.</div>` : ""}
     ${kpiHtml(e, p)}
     <h4 style="margin:12px 0 4px">Erreichbarkeit nach Zeitstufen</h4>${bandTabelle(r, e)}
     <h4 style="margin:12px 0 4px">Standorte</h4>${stationTabelle(e, r.mitGeb)}
@@ -1820,6 +1879,7 @@ $("gebaeudeAnzeigen").onchange = () => renderKarte();
 $("rotModus").onchange = () => renderKarte();
 ["baender", "bandBasis"].forEach((k) => $(k).addEventListener("change", () => invalidate()));
 $("mitGebaeuden").addEventListener("change", () => invalidate());
+$("ohneAnbindung").addEventListener("change", () => { state.anbindungKey = null; invalidate(); });
 $("szNacht").onclick = () => setSzenario("nacht");
 $("btnHtml").onclick = exportHtml;
 $("btnPdf").onclick = exportPdf;
